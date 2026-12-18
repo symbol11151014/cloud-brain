@@ -1,0 +1,4 @@
+# 骨架阶段不连接数据库。配置 MySQL 后使用 mysql profile。
+spring:
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration

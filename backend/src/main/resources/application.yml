@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: cloud-hospital
+  profiles:
+    default: dev
+  jackson:
+    default-property-inclusion: non_null
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
+      write-durations-as-timestamps: false
+server:
+  port: 8080
+hospital:
+  ai:
+    mode: ${AI_MODE:mock}
+    base-url: ${AI_BASE_URL:https://api.openai.com}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:}

@@ -1,0 +1,7 @@
+spring:
+  config:
+    import: classpath:application-mysql.yml
+server:
+  error:
+    include-message: never
+    include-stacktrace: never

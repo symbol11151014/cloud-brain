@@ -1,0 +1,31 @@
+{
+  "name": "cloud-hospital-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "vue-tsc --noEmit && vite build",
+    "contracts": "node tools/contracts.mjs",
+    "check": "node tools/contracts.mjs --check"
+  },
+  "dependencies": {
+    "vue": "3.5.30",
+    "vue-router": "4.6.4",
+    "pinia": "3.0.4",
+    "axios": "1.15.2",
+    "element-plus": "2.13.5"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.3.2",
+    "@vitejs/plugin-vue": "6.0.5",
+    "vue-tsc": "3.2.5",
+    "@apidevtools/swagger-parser": "12.1.0",
+    "ajv": "8.18.0",
+    "ajv-formats": "3.0.1",
+    "openapi-typescript": "7.13.0"
+  }
+}
