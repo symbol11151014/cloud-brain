@@ -1,0 +1,272 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { isAxiosError } from 'axios'
+import { records, type S } from '../api/records'
+
+const route = useRoute()
+const entered = ref(String(route.query.encounterId || ''))
+const user = ref<S['CurrentUserDTO']>()
+const visit = ref<S['EncounterDTO']>()
+const profile = ref<S['HealthProfileDTO']>()
+const history = ref<S['MedicalRecordSummaryDTO'][]>([])
+const preview = ref<S['RecordResult']>()
+const flow = ref<S['WorkflowResult']>()
+const note = ref<S['NoteResult']>()
+const record = ref<S['RecordResult']>()
+const dx = ref<S['DiagnosisDTO'][]>([])
+const rx = ref<S['PrescriptionDTO'][]>([])
+const intent = ref('')
+const rule = ref('STANDARD')
+const clinical = ref<S['ClinicalInfoDTO']>({ encounterId: '', chiefComplaint: '', presentIllness: '' })
+const assessment = ref('')
+const saved = ref('')
+const reviewed = ref(false)
+const busy = ref(false)
+const notice = ref('')
+const error = ref('')
+const doctor = computed(() => user.value?.role === 'DOCTOR')
+const frozen = computed(() => record.value?.summary.status === 'ARCHIVED' || visit.value?.status !== 'IN_PROGRESS')
+const fingerprint = computed(() => JSON.stringify([clinical.value, assessment.value]))
+const dirty = computed(() => saved.value !== fingerprint.value)
+const step = computed(() => record.value ? 3 : note.value ? 2 : flow.value?.status === 'SUCCEEDED' ? 1 : 0)
+watch(fingerprint, () => { reviewed.value = false })
+const keys = new Map<string, string>()
+function key(op: string, payload: unknown) {
+  const name = JSON.stringify([op, payload])
+  if (!keys.has(name)) keys.set(name, crypto.randomUUID())
+  return keys.get(name)!
+}
+const values = (items?: string[]) => items ? items.join('、') || '已核实无' : '未提供'
+const names = (list: S['DiagnosisDTO'][]) => list.map(x => x.diagnosisName).join('、') || '暂无确认诊断'
+const meds = (list: S['PrescriptionDTO'][]) => list.flatMap(p => p.items.map(i =>
+  [i.drugName, i.dosage, i.frequency, i.route, i.duration, i.quantity + i.unit].join(' · ')))
+const rxIds = () => rx.value.map(p => p.prescriptionId)
+
+async function run(task: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  error.value = notice.value = ''
+  try { await task() }
+  catch (e) {
+    reviewed.value = false
+    error.value = isAxiosError(e) ? e.response?.data?.message || '服务不可用，请检查登录状态、网络及跨组接口'
+      : e instanceof Error ? e.message : '操作失败'
+  } finally { busy.value = false }
+}
+
+function apply(r: S['RecordResult']) {
+  record.value = r
+  clinical.value = JSON.parse(JSON.stringify(r.clinicalInfo))
+  assessment.value = r.assessment
+  saved.value = fingerprint.value
+  reviewed.value = false
+}
+
+async function load() {
+  if (visit.value && !frozen.value && dirty.value && !window.confirm('重新载入会放弃未保存内容，确定继续？')) return
+  visit.value = profile.value = preview.value = flow.value = note.value = record.value = undefined
+  user.value = undefined
+  history.value = []
+  assessment.value = ''
+  keys.clear()
+  const me = await records.me()
+  user.value = me
+  if (me.role === 'PATIENT' && me.patientId) {
+    history.value = await records.history(me.patientId)
+    return
+  }
+  if (!entered.value) return
+  if (!/^[1-9][0-9]{0,18}$/.test(entered.value)) throw new Error('请输入有效的就诊编号')
+  const e = await records.encounter(entered.value)
+  const [p, rows] = await Promise.all([records.profile(e.patientId), records.history(e.patientId)])
+  const current = rows.find(x => x.encounterId === e.encounterId)
+  if (current) {
+    const found = await records.detail(current.recordId)
+    apply(found)
+    dx.value = found.diagnoses
+    rx.value = found.prescriptions
+  } else {
+    const [diagnoses, prescriptions] = await Promise.all([records.diagnoses(e.encounterId), records.prescriptions(e.encounterId)])
+    dx.value = diagnoses
+    rx.value = prescriptions
+    clinical.value = { encounterId: e.encounterId, chiefComplaint: '', presentIllness: '' }
+    try {
+      const summary = await records.triage(e.encounterId)
+      if (summary && summary.encounterId !== e.encounterId) throw new Error('摘要与本次就诊不符')
+      if (summary) clinical.value.chiefComplaint = summary.chiefComplaint
+      notice.value = summary ? '已预填导诊主诉，请医生核对并补录现病史。' : '本次无导诊摘要，请手动填写。'
+    } catch { error.value = '导诊摘要读取失败，请核实来源或由医生手动录入。' }
+    saved.value = fingerprint.value
+  }
+  profile.value = p
+  history.value = rows
+  visit.value = e
+  if (e.status !== 'IN_PROGRESS' && !current) notice.value = '当前就诊未处于接诊中，暂不可填写。'
+}
+
+async function refreshClinicalSources() {
+  const id = visit.value!.encounterId
+  const [a, b] = await Promise.all([records.diagnoses(id), records.prescriptions(id)])
+  dx.value = a
+  rx.value = b
+}
+async function execute() {
+  const encounterId = visit.value!.encounterId
+  if (!flow.value || flow.value.status === 'FAILED') {
+    flow.value = await records.create(intent.value.trim() ? { encounterId, intent: intent.value.trim() } : { encounterId, ruleCode: rule.value })
+  }
+  const id = flow.value.workflowId
+  if (flow.value.status === 'READY') flow.value = await records.execute(id, key('execute', id))
+  flow.value = await records.flow(id)
+  if (flow.value.status === 'FAILED') throw new Error(flow.value.failureReason || '流程失败，请重试')
+}
+function info() {
+  const c = clinical.value
+  if (!c.chiefComplaint.trim() || !c.presentIllness.trim()) throw new Error('请补录主诉和现病史')
+  if (c.vitalSigns?.some(v => !v.name.trim() || !v.value.trim() || !v.unit.trim())) throw new Error('请完整填写每项体征')
+  return { ...c, treatmentHistory: c.treatmentHistory?.trim() || undefined, physicalExamination: c.physicalExamination?.trim() || undefined }
+}
+async function generate() {
+  const clinicalInfo = info()
+  await refreshClinicalSources()
+  note.value = await records.note({ workflowId: flow.value!.workflowId, clinicalInfo, prescriptionIds: rxIds() })
+  notice.value = '诊疗记录已生成，请核对后提取或直接建立草稿。'
+}
+async function extract() {
+  if (!window.confirm('使用原文提取的临床资料替换当前表单？')) return
+  clinical.value = await records.extract({ encounterId: visit.value!.encounterId, text: note.value!.content })
+  notice.value = '已提取，请复核表单后建立草稿。'
+}
+async function save() {
+  const clinicalInfo = info()
+  const before = record.value
+  if (before) {
+    if (!assessment.value.trim()) throw new Error('请填写诊疗意见')
+    await refreshClinicalSources()
+    const next = await records.edit(before.summary.recordId, {
+      clinicalInfo, assessment: assessment.value, version: before.summary.version, prescriptionIds: rxIds(),
+    })
+    const changed = JSON.stringify([before.diagnoses, before.prescriptions]) !== JSON.stringify([next.diagnoses, next.prescriptions])
+    apply(next)
+    notice.value = changed ? '诊断或处方已变化，请核对新版本。原诊断为 ' + names(before.diagnoses) : '修改已保存，请重新审核。'
+  } else {
+    const body = { clinicalInfo, encounterId: clinicalInfo.encounterId, noteId: note.value!.noteId,
+      diagnosisIds: dx.value.map(d => d.diagnosisId), prescriptionIds: rxIds() }
+    apply(await records.draft(body, key('draft', body)))
+    notice.value = '已生成草稿，请核对诊疗意见。'
+  }
+  history.value = await records.history(visit.value!.patientId)
+}
+async function archive() {
+  if (!reviewed.value || dirty.value || !window.confirm('归档后病历只读。确认归档当前版本？')) return
+  const { recordId, version } = record.value!.summary
+  apply(await records.archive(recordId, version, key('archive', [recordId, version])))
+  notice.value = '归档成功，病历已锁定。'
+  history.value = await records.history(visit.value!.patientId)
+}
+onMounted(() => run(load))
+</script>
+
+<template>
+  <main class="emr" :aria-busy="busy">
+    <header>
+      <div class="brand"><span>✚</span><div><small>云脑诊疗　/　门诊工作台</small><h1>病历助手</h1></div></div>
+      <form v-if="!user || doctor" @submit.prevent="run(load)">
+        <input v-model.trim="entered" aria-label="就诊编号" placeholder="输入就诊编号" inputmode="numeric">
+        <button class="primary" :disabled="busy">载入就诊</button>
+      </form>
+    </header>
+    <p v-if="busy || error || notice" class="banner" :class="{ error }" role="status">
+      {{ busy ? '正在处理，请稍候…' : error || notice }}
+    </p>
+    <div class="layout">
+      <aside>
+        <section v-if="visit && profile">
+          <small>本次就诊 #{{ visit.encounterId }}</small><h2>患者 {{ visit.patientId }}</h2>
+          <h3>既往史</h3>{{ profile.pastHistory || '未提供' }}
+          <h3>过敏史</h3>{{ values(profile.allergies) }}
+          <h3>当前用药</h3>{{ values(profile.currentMedications) }}
+        </section>
+        <section>
+          <h2>病历列表 <small>{{ history.length }} 份</small></h2>
+          <p v-if="!history.length">暂无可显示病历</p>
+          <button v-for="row in history" :key="row.recordId" class="row" :disabled="busy"
+            @click="run(async () => { preview = await records.detail(row.recordId) })">
+            就诊 {{ row.encounterId }} · {{ row.status === 'DRAFT' ? '草稿' : '已归档' }} ↗
+          </button>
+        </section>
+      </aside>
+      <article>
+        <section v-if="preview">
+          <button class="close" @click="preview = undefined">关闭预览</button>
+          <h2>病历 #{{ preview.summary.recordId }} · 第 {{ preview.summary.version }} 版</h2>
+          <p>主诉　{{ preview.clinicalInfo.chiefComplaint }}</p>
+          <p>现病史　{{ preview.clinicalInfo.presentIllness }}</p>
+          <p>治疗情况　{{ preview.clinicalInfo.treatmentHistory || '未提供' }}</p>
+          <p>体格检查　{{ preview.clinicalInfo.physicalExamination || '未提供' }}</p>
+          <p v-for="v in preview.clinicalInfo.vitalSigns">{{ v.name }}　{{ v.value }} {{ v.unit }}</p>
+          <strong>{{ names(preview.diagnoses) }}</strong>
+          <p v-for="line in meds(preview.prescriptions)">{{ line }}</p>
+          <pre>{{ preview.assessment }}</pre>
+        </section>
+        <section v-else-if="!visit" class="blank">
+          <h2>{{ user?.role === 'PATIENT' ? '我的病历' : '选择本次就诊' }}</h2>
+          <p>{{ user?.role === 'PATIENT' ? '点击列表中的已归档病历查看详情。' : '载入接诊中的就诊编号，即可开始记录。' }}</p>
+        </section>
+        <template v-else-if="!frozen || record">
+          <nav><span v-for="(label,i) in ['诊疗流程','临床资料','生成记录','审核归档']" :class="{ active: step >= i }">0{{ i+1 }}　{{ label }}</span></nav>
+          <fieldset :disabled="busy || frozen">
+            <section v-if="!record">
+              <h2>诊疗流程</h2>
+              <div v-if="!flow || flow.status === 'FAILED'" class="grid">
+                <label>预设规则<select v-model="rule" :disabled="!!intent.trim()"><option value="STANDARD">常规初诊</option><option value="FOLLOW_UP">复诊随访</option></select></label>
+                <label>或输入医生意图<input v-model="intent" placeholder="例如，复诊并回顾历史病历"></label>
+              </div>
+              <p v-if="flow">{{ flow.steps.join(' → ') }} · {{ flow.status }}</p>
+              <button v-if="flow?.status !== 'SUCCEEDED'" @click="run(execute)">{{ flow?.status === 'RUNNING' ? '刷新进度' : '执行流程' }}</button>
+            </section>
+            <section>
+              <h2>临床资料 <small v-if="frozen">已归档 · 只读</small></h2>
+              <div class="grid">
+                <label>主诉 *<textarea v-model="clinical.chiefComplaint" placeholder="症状及持续时间" /></label>
+                <label>现病史 *<textarea v-model="clinical.presentIllness" placeholder="由医生核对并补录" /></label>
+                <label>现病治疗情况<textarea v-model="clinical.treatmentHistory" /></label>
+                <label>体格检查<textarea v-model="clinical.physicalExamination" /></label>
+              </div>
+              <div v-for="(v,i) in clinical.vitalSigns" class="line">
+                <input v-model="v.name" placeholder="体征项目"><input v-model="v.value" placeholder="数值">
+                <input v-model="v.unit" placeholder="单位"><button @click="clinical.vitalSigns?.splice(i,1)">移除</button>
+              </div>
+              <button v-if="!frozen" @click="(clinical.vitalSigns ??= []).push({ name:'',value:'',unit:'' })">＋ 添加体征</button>
+              <h3>已确认诊断</h3>{{ names(record?.diagnoses ?? dx) }}
+              <h3>已确认处方</h3>
+              <div v-for="line in meds(record?.prescriptions ?? rx)">{{ line }}</div>
+              <span v-if="!(record?.prescriptions ?? rx).length">暂无已确认处方</span>
+              <div class="actions" v-if="!record">
+                <button class="primary" :disabled="flow?.status !== 'SUCCEEDED'" @click="run(generate)">{{ note ? '重新生成' : '生成诊疗记录' }}</button>
+              </div>
+            </section>
+            <section v-if="note && !record">
+              <h2>诊疗记录原文</h2><pre>{{ note.content }}</pre>
+              <div class="actions"><button @click="run(extract)">提取结构化字段</button><button class="primary" @click="run(save)">建立病历草稿</button></div>
+            </section>
+            <section v-if="record">
+              <h2>诊疗意见 <small>版本 {{ record.summary.version }} {{ dirty ? '· 未保存' : '' }}</small></h2>
+              <textarea class="large" v-model="assessment" aria-label="诊疗意见" />
+              <template v-if="!frozen">
+                <label class="confirm"><input type="checkbox" v-model="reviewed" :disabled="dirty">我已核对本版病历、诊断与处方</label>
+                <div class="actions">
+                  <button @click="run(save)">保存并刷新诊断与处方</button>
+                  <button class="primary" :disabled="dirty || !reviewed" @click="run(archive)">确认归档</button>
+                </div>
+              </template>
+            </section>
+          </fieldset>
+        </template>
+      </article>
+    </div>
+  </main>
+</template>
+
+<style scoped src="./workspace.css"></style>
