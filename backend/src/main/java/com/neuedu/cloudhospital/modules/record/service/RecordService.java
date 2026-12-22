@@ -179,6 +179,37 @@ public class RecordService {
         });
     }
 
+    private RecordResult doctorCopy(long id) {
+        allow(access.user().role()==Role.DOCTOR);
+        return detail(id);
+    }
+
+    public List<Revision> revisions(long id) {
+        doctorCopy(id);
+        return db.revisions(id);
+    }
+
+    public HistoryDigest historyDigest(long visit) {
+        var encounter=access.doctor(visit);
+        access.patient(encounter.patientId());
+        return ai.digest(db.recent(encounter));
+    }
+
+    public Quality quality(long id,int version) {
+        var record=doctorCopy(id);
+        var summary=record.summary();
+        long visit=summary.encounterId();
+        open(visit);
+        check(summary.version()==version,"病历已更新，请加载最新版本");
+        var findings=new ArrayList<String>();
+        if (!record.diagnoses().equals(access.confirmed(visit))) findings.add("确认诊断已变化，请刷新草稿");
+        if (!record.prescriptions().equals(access.medications(visit))) findings.add("确认处方已变化，请刷新草稿");
+        if (access.prescriptions().getObject().hasDrafts(visit)) findings.add("存在未处理的处方草稿");
+        var result=ai.quality(record,db.profile(summary.patientId()),findings);
+        check(doctorCopy(id).summary().version()==version,"质检期间版本变化，请重新加载");
+        return result;
+    }
+
     private void review(RecordResult draft,int version) {
         var s=draft.summary();
         long visit=s.encounterId();

@@ -8,6 +8,10 @@ import java.util.List;
 public final class RecordModels {
     private RecordModels() {}
 
+    public record Revision(RecordResult snapshot, java.time.OffsetDateTime savedAt) {}
+    public record Quality(int version, List<String> findings, String advice, boolean mock) {}
+    public record HistoryDigest(List<MedicalRecordSummaryDTO> sources, String summary, boolean mock) {}
+
     public record WorkflowRequest(@NotNull @Positive Long encounterId, @Size(max=2000) String intent,
                                   @Size(max=64) String ruleCode) {}
     public record WorkflowResult(Long workflowId, Long encounterId, List<String> steps,

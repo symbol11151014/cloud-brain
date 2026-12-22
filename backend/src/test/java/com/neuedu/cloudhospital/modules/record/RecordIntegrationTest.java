@@ -162,6 +162,64 @@ class RecordIntegrationTest {
     }
 
     @Test
+    void qualityAndComparisonRespectSavedVersions() throws Exception {
+        String path=draft();
+        var quality=call(post(ROOT+path+"/quality?version=1"),200).get("data");
+        assertThat(quality.get("mock").asBoolean()).isTrue();
+        assertThat(quality.get("findings").toString()).contains("体格检查","诊断");
+        call(get(ROOT+path+"/pdf"),409);
+        for(int i=1;i<=2;i++) {
+            String body=json.writeValueAsString(Map.of("clinicalInfo",json.readTree(INFO),"version",i,
+                    "assessment","医生修订"+i,"prescriptionIds",List.of()));
+            call(put(ROOT+path).content(body),200);
+        }
+        call(post(ROOT+path+"/quality?version=1"),409);
+        call(send(path+"/archive",CONFIRM.replace("1","3")),200);
+        var history=call(get(ROOT+path+"/revisions"),200).get("data");
+        assertThat(history.size()).isEqualTo(4);
+        assertThat(history.at("/0/snapshot/assessment").asText()).contains("模拟主诉");
+        assertThat(history.at("/1/snapshot/assessment").asText()).isEqualTo("医生修订1");
+        assertThat(history.at("/2/snapshot/assessment").asText()).isEqualTo("医生修订2");
+        assertThat(history.at("/3/snapshot/summary/status").asText()).isEqualTo("ARCHIVED");
+        login(new CurrentUserDTO(3L,Role.PATIENT,101L,null));
+        call(get(ROOT+path+"/revisions"),403);
+        call(post(ROOT+path+"/quality?version=4"),403);
+    }
+
+    @Test
+    void digestOnlyIncludesOtherAuthorizedArchivedVisits() throws Exception {
+        var next=new EncounterDTO(602L,101L,201L,301L,502L,EncounterStatus.IN_PROGRESS);
+        when(encounters.getEncounter(602L)).thenReturn(next);
+        String path=draft();
+        String endpoint=ROOT+"/encounters/602/history-digest";
+        assertThat(call(post(endpoint),200).at("/data/sources").size()).isZero();
+        call(send(path+"/archive",CONFIRM),200);
+        var digest=call(post(endpoint),200).get("data");
+        assertThat(digest.at("/sources/0/encounterId").asText()).isEqualTo("601");
+        assertThat(digest.get("summary").asText()).contains("模拟现病史");
+        assertThat(call(post(ROOT+"/encounters/601/history-digest"),200).at("/data/sources").size()).isZero();
+        login(new CurrentUserDTO(3L,Role.PATIENT,101L,null));
+        call(post(endpoint),403);
+    }
+
+    @Test
+    void ownerCanDownloadPaginatedArchiveOnly() throws Exception {
+        String path=draft();
+        String body=json.writeValueAsString(Map.of("clinicalInfo",json.readTree(INFO),"version",1,
+                "assessment","演示记录，医生已核对本次诊疗情况。\n".repeat(44)+"测试记录结束","prescriptionIds",List.of()));
+        call(put(ROOT+path).content(body),200);
+        call(send(path+"/archive",CONFIRM.replace("1","2")),200);
+        login(new CurrentUserDTO(3L,Role.PATIENT,101L,null));
+        byte[] bytes=mvc.perform(get(ROOT+path+"/pdf")).andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf"))
+                .andExpect(header().string("Cache-Control","no-store")).andReturn().getResponse().getContentAsByteArray();
+        assertThat(new String(bytes,java.nio.charset.StandardCharsets.ISO_8859_1)).startsWith("%PDF-").contains("/Count 2 ");
+        java.nio.file.Files.write(java.nio.file.Path.of("target","record-sample.pdf"),bytes);
+        login(new CurrentUserDTO(4L,Role.PATIENT,102L,null));
+        call(get(ROOT+path+"/pdf"),403);
+    }
+
+    @Test
     void rejectsMissingDataAndUntrustedIdentity() throws Exception {
         call(send("/workflows","{\"encounterId\":\"601\"}"),422);
         call(send("/extractions","{\"encounterId\":\"601\",\"text\":\"主诉：待补录\"}"),422);

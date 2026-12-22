@@ -2,6 +2,9 @@ import { http } from '../../../api/http'
 import type { ApiResponse, PageResult, components } from '../../../types/shared'
 
 export type S = components['schemas']
+export type Revision = { snapshot: S['RecordResult']; savedAt: string }
+export type HistoryDigest = { sources: S['MedicalRecordSummaryDTO'][]; summary: string; mock: boolean }
+export type Quality = { findings: string[]; advice: string; mock: boolean; version: number }
 const root = '/records'
 const keyHeader = (key: string) => ({ headers: { 'Idempotency-Key': key } })
 
@@ -24,6 +27,20 @@ async function list<T>(url: string, params: Record<string, string>) {
 }
 
 export const records = {
+  quality: (id: string, version: number) =>
+    data<Quality>(http.post(root + '/' + id + '/quality', null, { params: { version } })),
+  digest: (id: string) => data<HistoryDigest>(http.post(root + '/encounters/' + id + '/history-digest')),
+  revisions: (id: string) => data<Revision[]>(http.get(root + '/' + id + '/revisions')),
+  async exportPdf(id: string) {
+    const response = await http.get<Blob>(root + '/' + id + '/pdf', { responseType: 'blob' })
+    if (response.data.type !== 'application/pdf') throw new Error('未能获取归档文件，请检查权限')
+    const url = URL.createObjectURL(response.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = '病历-' + id + '.pdf'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  },
   me: () => data<S['CurrentUserDTO']>(http.get('/auth/me')),
   encounter: (id: string) => data<S['EncounterDTO']>(http.get('/encounters/' + id)),
   async triage(id: string) {

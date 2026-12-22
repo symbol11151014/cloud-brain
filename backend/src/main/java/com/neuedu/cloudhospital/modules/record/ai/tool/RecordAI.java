@@ -136,6 +136,73 @@ public class RecordAI {
 
     public record ArchiveArgs(String recordId,int version) {}
 
+    private String clinicalSummary(RecordResult r) {
+        var c=r.clinicalInfo();
+        var names=r.diagnoses().stream().map(DiagnosisDTO::diagnosisName).toList();
+        var drugs=r.prescriptions().stream().flatMap(p -> p.items().stream())
+                .map(i -> i.drugName()+" "+i.dosage()+" "+i.frequency()+" "+i.route()+" "+i.duration()).toList();
+        return "主诉："+c.chiefComplaint()+"；现病史："+c.presentIllness()
+                +"；确认诊断："+(names.isEmpty()?"未记录":String.join("、",names))
+                +"；确认处方："+(drugs.isEmpty()?"无":String.join("、",drugs));
+    }
+
+    public HistoryDigest digest(List<RecordResult> history) {
+        var sources=history.stream().map(RecordResult::summary).toList();
+        if (sources.isEmpty()) return new HistoryDigest(sources,"暂无可用的既往归档病历。",tools==null);
+        var lines=new ArrayList<String>();
+        for(int i=0;i<history.size();i++) {
+            var r=history.get(i);
+            String facts=clinicalSummary(r);
+            lines.add("["+(i+1)+"] "+r.summary().archivedAt().toLocalDate()+"　"
+                    +(facts.length()>1600 ? facts.substring(0,1600)+"（已截断）":facts));
+        }
+        String input=String.join("\n",lines);
+        String summary=tools==null ? input : ask(
+                "按时间归纳历次主诉、确认诊断及用药变化，逐条标注输入中的来源序号[n]。"
+                +"历史用药不代表当前用药，不得新增诊断或治疗建议，资料不足须说明",input);
+        return new HistoryDigest(sources,summary,tools==null);
+    }
+
+    public Quality quality(RecordResult r,HealthProfileDTO profile,List<String> sourceFlags) {
+        var flags=new ArrayList<>(sourceFlags);
+        var c=r.clinicalInfo();
+        if (incomplete(c.chiefComplaint())) flags.add("主诉缺失或包含占位内容");
+        if (incomplete(c.presentIllness())) flags.add("现病史待补录");
+        if (incomplete(c.physicalExamination())) flags.add("体格检查未记录，请核对是否适用");
+        if (incomplete(profile.pastHistory())) flags.add("既往史未提供");
+        if (profile.allergies()==null) flags.add("过敏史未知，不可视为无过敏");
+        if (profile.currentMedications()==null) flags.add("当前用药资料未知");
+        if (r.diagnoses().isEmpty()) flags.add("暂无已确认诊断，请向处方组核实");
+        if (incomplete(r.assessment())) flags.add("诊疗意见待补录");
+        String narrative=String.join("\n",c.presentIllness(),Objects.toString(c.treatmentHistory(),""),r.assessment());
+        if (profile.allergies()!=null && !profile.allergies().isEmpty()
+                && Pattern.compile("(无过敏史|否认过敏史|过敏史[：:]\\s*无)").matcher(narrative).find())
+            flags.add("健康资料已登记过敏，但病历中出现否认过敏的表述，请核对");
+        if (!r.prescriptions().isEmpty() && Pattern.compile("(未开具处方|本次无处方|确认处方[：:]\\s*无)").matcher(narrative).find())
+            flags.add("已有确认处方，但病历中出现无处方的表述，请核对");
+        for(var prescription:r.prescriptions()) {
+            if (r.diagnoses().stream().noneMatch(d->d.diagnosisId().equals(prescription.diagnosisId())))
+                flags.add("处方 "+prescription.prescriptionId()+" 缺少对应的确认诊断");
+            for(var item:prescription.items()) {
+                if (!r.assessment().contains(item.drugName()))
+                    flags.add("诊疗意见未提及处方中的 "+item.drugName()+"，请核对");
+            }
+        }
+        String advice=tools==null ? "离线规则仅检查资料及处方对应关系，请医生复核。"
+                : ask("只做病历文书质检，指出字段缺漏、前后矛盾和处方与文字不符处，列出依据。"
+                    +"不补写事实、不开药、不作诊断。",clinicalSummary(r)
+                    +"；治疗情况："+Objects.toString(c.treatmentHistory(),"未提供")
+                    +"；体格检查："+Objects.toString(c.physicalExamination(),"未提供")
+                    +"；体征："+text(c.vitalSigns())+"；既往史："+Objects.toString(profile.pastHistory(),"未知")
+                    +"；过敏史："+known(profile.allergies())+"；当前用药："+known(profile.currentMedications())
+                    +"；诊疗意见："+r.assessment());
+        return new Quality(r.summary().version(),List.copyOf(flags),advice,tools==null);
+    }
+
+    private boolean incomplete(String value) {
+        return value==null || value.isBlank() || Set.of("未提供","未知","待补录","待补充","待核对").contains(value.trim());
+    }
+
     public RecordResult archive(long id,int version,Supplier<RecordResult> commit) {
         var expected=new ArchiveArgs(Long.toString(id),version);
         var result=new AtomicReference<RecordResult>();

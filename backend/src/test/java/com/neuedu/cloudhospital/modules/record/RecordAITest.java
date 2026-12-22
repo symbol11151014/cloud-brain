@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neuedu.cloudhospital.modules.record.ai.tool.RecordAI;
 import com.neuedu.cloudhospital.modules.record.dto.RecordModels.*;
 import com.neuedu.cloudhospital.modules.record.service.RecordFailure;
+import com.neuedu.cloudhospital.shared.dto.*;
+import com.neuedu.cloudhospital.shared.enums.RecordStatus;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import java.net.InetSocketAddress;
@@ -15,6 +17,32 @@ import static org.assertj.core.api.Assertions.*;
 
 class RecordAITest {
     private final ObjectMapper json = new ObjectMapper();
+
+    @Test
+    void reviewAndDigestKeepSourceAndModelAdviceSeparate() {
+        var summary=new MedicalRecordSummaryDTO(32101L,32102L,32103L,32104L,RecordStatus.ARCHIVED,2,
+                java.time.OffsetDateTime.parse("2026-01-01T08:00:00+08:00"));
+        var info=new ClinicalInfoDTO(32102L,"模拟主诉","否认过敏史",null,null,null);
+        var record=new RecordResult(summary,info,List.of(),List.of(),"演示意见");
+        var profile=new HealthProfileDTO(32103L,null,List.of("模拟过敏原"),List.of());
+        var ai=new RecordAI(message -> {
+            assertThat(message).contains("模拟主诉").doesNotContain("32101","32102","32103","32104");
+            if (message.contains("文书质检")) {
+                assertThat(message).contains("模拟过敏原");
+                return "请核对过敏史";
+            }
+            assertThat(message).contains("[1]").doesNotContain("模拟过敏原");
+            return "[1] 模拟摘要";
+        },json,"openai","http://127.0.0.1","test","test");
+        var review=ai.quality(record,profile,List.of());
+        assertThat(review.mock()).isFalse();
+        assertThat(review.findings()).anyMatch(s -> s.contains("否认过敏"));
+        assertThat(review.advice()).isEqualTo("请核对过敏史");
+        var digest=ai.digest(List.of(record));
+        assertThat(digest.mock()).isFalse();
+        assertThat(digest.summary()).isEqualTo("[1] 模拟摘要");
+        assertThat(digest.sources()).containsExactly(summary);
+    }
 
     @Test
     void onlineErrorsNeverGenerateMockRecords() {

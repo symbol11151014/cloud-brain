@@ -2,7 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { isAxiosError } from 'axios'
-import { records, type S } from '../api/records'
+import { records, type S, type Revision, type Quality, type HistoryDigest } from '../api/records'
+import RevisionCompare from '../components/RevisionCompare.vue'
 
 const route = useRoute()
 const entered = ref(String(route.query.encounterId || ''))
@@ -14,6 +15,11 @@ const preview = ref<S['RecordResult']>()
 const flow = ref<S['WorkflowResult']>()
 const note = ref<S['NoteResult']>()
 const record = ref<S['RecordResult']>()
+const displayed = computed(() => preview.value ?? record.value)
+const versions = ref<Revision[]>()
+const digest = ref<HistoryDigest>()
+const quality = ref<Quality>()
+watch(displayed, () => { versions.value = undefined })
 const dx = ref<S['DiagnosisDTO'][]>([])
 const rx = ref<S['PrescriptionDTO'][]>([])
 const intent = ref('')
@@ -30,7 +36,7 @@ const frozen = computed(() => record.value?.summary.status === 'ARCHIVED' || vis
 const fingerprint = computed(() => JSON.stringify([clinical.value, assessment.value]))
 const dirty = computed(() => saved.value !== fingerprint.value)
 const step = computed(() => record.value ? 3 : note.value ? 2 : flow.value?.status === 'SUCCEEDED' ? 1 : 0)
-watch(fingerprint, () => { reviewed.value = false })
+watch(fingerprint, () => { reviewed.value = false; quality.value = undefined })
 const keys = new Map<string, string>()
 function key(op: string, payload: unknown) {
   const name = JSON.stringify([op, payload])
@@ -56,6 +62,7 @@ async function run(task: () => Promise<void>) {
 }
 
 function apply(r: S['RecordResult']) {
+  quality.value = undefined
   record.value = r
   clinical.value = JSON.parse(JSON.stringify(r.clinicalInfo))
   assessment.value = r.assessment
@@ -67,6 +74,9 @@ async function load() {
   if (visit.value && !frozen.value && dirty.value && !window.confirm('重新载入会放弃未保存内容，确定继续？')) return
   visit.value = profile.value = preview.value = flow.value = note.value = record.value = undefined
   user.value = undefined
+  digest.value = quality.value = undefined
+  intent.value = ''
+  rule.value = 'STANDARD'
   history.value = []
   assessment.value = ''
   keys.clear()
@@ -158,6 +168,20 @@ async function save() {
   }
   history.value = await records.history(visit.value!.patientId)
 }
+async function checkQuality() {
+  if (!record.value || dirty.value || frozen.value) return
+  reviewed.value = false
+  quality.value = undefined
+  const { recordId, version } = record.value.summary
+  quality.value = await records.quality(recordId, version)
+}
+async function summarize() {
+  digest.value = undefined
+  digest.value = await records.digest(visit.value!.encounterId)
+}
+async function compare() {
+  versions.value = versions.value ? undefined : await records.revisions(displayed.value!.summary.recordId)
+}
 async function archive() {
   if (!reviewed.value || dirty.value || !window.confirm('归档后病历只读。确认归档当前版本？')) return
   const { recordId, version } = record.value!.summary
@@ -187,6 +211,16 @@ onMounted(() => run(load))
           <h3>既往史</h3>{{ profile.pastHistory || '未提供' }}
           <h3>过敏史</h3>{{ values(profile.allergies) }}
           <h3>当前用药</h3>{{ values(profile.currentMedications) }}
+          <h3 v-if="doctor">既往归档病历 · 最近 5 份</h3>
+          <button v-if="doctor" :disabled="busy" @click="run(summarize)">{{ digest ? '刷新历史摘要' : '生成历史摘要' }}</button>
+          <template v-if="digest">
+            <p><small>{{ digest.mock ? '离线整理' : 'AI 摘要' }} · 请核对原文</small></p>
+            <pre>{{ digest.summary }}</pre>
+            <button v-for="(row,i) in digest.sources" :key="row.recordId" class="row" :disabled="busy"
+              @click="run(async () => { preview = await records.detail(row.recordId) })">
+              [{{ i + 1 }}] 查看病历 #{{ row.recordId }} ↗
+            </button>
+          </template>
         </section>
         <section>
           <h2>病历列表 <small>{{ history.length }} 份</small></h2>
@@ -198,8 +232,16 @@ onMounted(() => run(load))
         </section>
       </aside>
       <article>
+        <section v-if="displayed && (doctor || displayed.summary.status === 'ARCHIVED')">
+          <div class="actions">
+            <button v-if="doctor" :disabled="busy" @click="run(compare)">{{ versions ? '收起对比' : '对比已保存版本' }}</button>
+            <button v-if="displayed.summary.status === 'ARCHIVED'" :disabled="busy"
+              @click="run(() => records.exportPdf(displayed!.summary.recordId))">下载 PDF 供打印</button>
+          </div>
+          <RevisionCompare v-if="versions" :versions="versions" />
+        </section>
         <section v-if="preview">
-          <button class="close" @click="preview = undefined">关闭预览</button>
+          <button class="close" :disabled="busy" @click="preview = undefined">关闭预览</button>
           <h2>病历 #{{ preview.summary.recordId }} · 第 {{ preview.summary.version }} 版</h2>
           <p>主诉　{{ preview.clinicalInfo.chiefComplaint }}</p>
           <p>现病史　{{ preview.clinicalInfo.presentIllness }}</p>
@@ -255,6 +297,16 @@ onMounted(() => run(load))
               <h2>诊疗意见 <small>版本 {{ record.summary.version }} {{ dirty ? '· 未保存' : '' }}</small></h2>
               <textarea class="large" v-model="assessment" aria-label="诊疗意见" />
               <template v-if="!frozen">
+                <div class="actions">
+                  <button :disabled="dirty" @click="run(checkQuality)">病历质检</button>
+                  <small v-if="dirty">保存后可质检</small>
+                </div>
+                <div v-if="quality" role="status">
+                  <h3>第 {{ quality.version }} 版 · {{ quality.mock ? '离线规则检查' : '规则与 AI 质检' }}</h3>
+                  <ul v-if="quality.findings.length"><li v-for="(item,i) in quality.findings" :key="i">{{ item }}</li></ul>
+                  <p v-else>规则检查未发现问题，仍需医生核对。</p>
+                  <pre>{{ quality.advice }}</pre>
+                </div>
                 <label class="confirm"><input type="checkbox" v-model="reviewed" :disabled="dirty">我已核对本版病历、诊断与处方</label>
                 <div class="actions">
                   <button @click="run(save)">保存并刷新诊断与处方</button>

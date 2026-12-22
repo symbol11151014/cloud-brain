@@ -6,6 +6,8 @@ import com.neuedu.cloudhospital.shared.enums.*;
 import java.util.*;
 import static com.neuedu.cloudhospital.modules.record.service.RecordFailure.*;
 import com.neuedu.cloudhospital.modules.record.service.RecordService;
+import com.neuedu.cloudhospital.modules.record.service.ArchivePdf;
+import org.springframework.http.*;
 import com.neuedu.cloudhospital.modules.record.facade.RecordQueries;
 import com.neuedu.cloudhospital.common.result.*;
 import jakarta.validation.Valid;
@@ -26,6 +28,30 @@ public class RecordController {
 
     private <T> ApiResponse<T> ok(T data) {
         return new ApiResponse<>(0,"操作成功",data,UUID.randomUUID().toString());
+    }
+
+    // 仅供 record 页面使用，不改动联合开发的请求和响应结构。
+    @PostMapping("/{id}/quality")
+    public ApiResponse<Quality> quality(@PathVariable long id,@RequestParam int version) {
+        return ok(service.quality(id,version));
+    }
+
+    @PostMapping("/encounters/{encounterId}/history-digest")
+    public ApiResponse<HistoryDigest> historyDigest(@PathVariable long encounterId) {
+        return ok(service.historyDigest(encounterId));
+    }
+
+    @GetMapping("/{id}/revisions")
+    public ApiResponse<List<Revision>> revisions(@PathVariable long id) {
+        return ok(service.revisions(id));
+    }
+
+    @GetMapping("/{id}/pdf")
+    public ResponseEntity<byte[]> pdf(@PathVariable long id) throws java.io.IOException {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"record-"+id+".pdf\"")
+                .body(ArchivePdf.export(service.detail(id)));
     }
 
     @GetMapping("/health-profiles/{patientId}")

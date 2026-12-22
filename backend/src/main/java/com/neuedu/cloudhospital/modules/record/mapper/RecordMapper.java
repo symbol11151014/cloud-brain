@@ -140,6 +140,26 @@ public class RecordMapper {
                 Integer.class,encounter)>0;
     }
 
+    public List<Revision> revisions(long id) {
+        return db.query("""
+                SELECT draft_response,created_at FROM emr_record WHERE id=? AND draft_response IS NOT NULL
+                UNION ALL SELECT snapshot,saved_at FROM emr_record_revision WHERE record_id=?
+                UNION ALL SELECT snapshot,archived_at FROM emr_archive WHERE record_id=?
+                """, (r,n) -> new Revision(decode(r.getString(1),RecordResult.class),
+                r.getObject(2,LocalDateTime.class).atOffset(ZoneOffset.ofHours(8))),id,id,id)
+                .stream().sorted(Comparator.comparingInt(v -> v.snapshot().summary().version())).toList();
+    }
+
+    // 与病历列表保持相同的患者、医生边界。只读取可回查的既往归档快照。
+    public List<RecordResult> recent(EncounterDTO visit) {
+        return db.query("""
+                SELECT a.snapshot FROM emr_archive a JOIN emr_record r ON r.id=a.record_id
+                WHERE r.patient_id=? AND r.doctor_id=? AND r.encounter_id<>? AND r.status='ARCHIVED'
+                ORDER BY a.archived_at DESC,a.id DESC LIMIT 5
+                """,(r,n) -> decode(r.getString(1),RecordResult.class),
+                visit.patientId(),visit.doctorId(),visit.encounterId());
+    }
+
     public List<MedicalRecordSummaryDTO> history(long patient) {
         return db.query("SELECT * FROM emr_record WHERE patient_id=? AND status='ARCHIVED' ORDER BY id DESC",
                 this::summary,patient);
@@ -189,7 +209,10 @@ public class RecordMapper {
                 WHERE id=? AND version=? AND status='DRAFT'
                 """,encode(req.clinicalInfo()),req.assessment(),encode(dx),encode(rx),id,req.version());
         check(changed==1,"病历版本已变化，请刷新后重新核对");
-        return detail(id);
+        var result=detail(id);
+        db.update("INSERT INTO emr_record_revision(record_id,version,snapshot) VALUES(?,?,?)",
+                id,result.summary().version(),encode(result));
+        return result;
     }
 
     public RecordResult archive(RecordResult draft,long operator,String key,String hash) {
