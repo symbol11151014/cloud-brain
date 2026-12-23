@@ -32,6 +32,14 @@ const busy = ref(false)
 const notice = ref('')
 const error = ref('')
 const doctor = computed(() => user.value?.role === 'DOCTOR')
+const completionFailed = ref(false)
+const ownArchive = computed(() => {
+  const e = visit.value
+  const s = record.value?.summary
+  return !preview.value && doctor.value && !!e && s?.status === 'ARCHIVED'
+    && e.doctorId === user.value?.doctorId && s.doctorId === e.doctorId
+    && s.encounterId === e.encounterId && s.patientId === e.patientId
+})
 const frozen = computed(() => record.value?.summary.status === 'ARCHIVED' || visit.value?.status !== 'IN_PROGRESS')
 const fingerprint = computed(() => JSON.stringify([clinical.value, assessment.value]))
 const dirty = computed(() => saved.value !== fingerprint.value)
@@ -80,6 +88,7 @@ async function load() {
   history.value = []
   assessment.value = ''
   keys.clear()
+  completionFailed.value = false
   const me = await records.me()
   user.value = me
   if (me.role === 'PATIENT' && me.patientId) {
@@ -186,8 +195,27 @@ async function archive() {
   if (!reviewed.value || dirty.value || !window.confirm('归档后病历只读。确认归档当前版本？')) return
   const { recordId, version } = record.value!.summary
   apply(await records.archive(recordId, version, key('archive', [recordId, version])))
-  notice.value = '归档成功，病历已锁定。'
-  history.value = await records.history(visit.value!.patientId)
+  notice.value = '归档成功，病历已锁定。请单独确认完成就诊。'
+  const archived = record.value!.summary
+  history.value = [archived, ...history.value.filter(row => row.recordId !== archived.recordId)]
+}
+async function completeEncounter() {
+  const e = visit.value
+  if (!ownArchive.value || e?.status !== 'IN_PROGRESS') return
+  if (!window.confirm('确认完成就诊 #' + e.encounterId + '？')) return
+  try {
+    const result = await records.complete(e.encounterId)
+    if (result.encounterId !== e.encounterId || result.doctorId !== e.doctorId ||
+        result.patientId !== e.patientId || result.status !== 'COMPLETED') {
+      throw new Error('返回的就诊信息不符，请重新载入核对')
+    }
+    visit.value = result
+    completionFailed.value = false
+    notice.value = '就诊已完成，病历已归档。'
+  } catch (cause) {
+    completionFailed.value = true
+    throw cause
+  }
 }
 onMounted(() => run(load))
 </script>
@@ -232,6 +260,16 @@ onMounted(() => run(load))
         </section>
       </aside>
       <article>
+        <section v-if="ownArchive && visit" role="status">
+          <h2>病历已归档 · 就诊 #{{ visit.encounterId }}</h2>
+          <template v-if="visit.status === 'IN_PROGRESS'">
+            <p v-if="completionFailed">暂未确认就诊完成。归档结果已保留，重试只会提交完成就诊请求。</p>
+            <button class="primary" :disabled="busy" @click="run(completeEncounter)">
+              {{ completionFailed ? '重试完成就诊' : '完成就诊' }}
+            </button>
+          </template>
+          <strong v-else-if="visit.status === 'COMPLETED'">就诊已完成</strong>
+        </section>
         <section v-if="displayed && (doctor || displayed.summary.status === 'ARCHIVED')">
           <div class="actions">
             <button v-if="doctor" :disabled="busy" @click="run(compare)">{{ versions ? '收起对比' : '对比已保存版本' }}</button>
@@ -269,7 +307,7 @@ onMounted(() => run(load))
               <button v-if="flow?.status !== 'SUCCEEDED'" @click="run(execute)">{{ flow?.status === 'RUNNING' ? '刷新进度' : '执行流程' }}</button>
             </section>
             <section>
-              <h2>临床资料 <small v-if="frozen">已归档 · 只读</small></h2>
+              <h2>临床资料 <small v-if="frozen">{{ record?.summary.status === 'ARCHIVED' ? '已归档' : '当前就诊不可编辑' }} · 只读</small></h2>
               <div class="grid">
                 <label>主诉 *<textarea v-model="clinical.chiefComplaint" placeholder="症状及持续时间" /></label>
                 <label>现病史 *<textarea v-model="clinical.presentIllness" placeholder="由医生核对并补录" /></label>

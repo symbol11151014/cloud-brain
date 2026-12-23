@@ -47,6 +47,7 @@ class RecordDemoTest {
     @MockitoBean TriageQueryApi triage;
     @MockitoBean DiagnosisQueryApi diagnoses;
     @MockitoBean PrescriptionQueryApi prescriptions;
+    @org.springframework.beans.factory.annotation.Autowired Fixtures fixtures;
 
     @TestConfiguration
     @Import(Fixtures.class)
@@ -81,12 +82,30 @@ class RecordDemoTest {
         private final EncounterApi visits;
         private final DiagnosisQueryApi dx;
         private final PrescriptionQueryApi rx;
-        Fixtures(EncounterApi visits,DiagnosisQueryApi dx,PrescriptionQueryApi rx) {
-            this.visits=visits; this.dx=dx; this.rx=rx;
+        private final MedicalRecordQueryApi records;
+        private final Map<String,Long> completed = new java.util.concurrent.ConcurrentHashMap<>();
+        Fixtures(EncounterApi visits,DiagnosisQueryApi dx,PrescriptionQueryApi rx,MedicalRecordQueryApi records) {
+            this.visits=visits; this.dx=dx; this.rx=rx; this.records=records;
         }
         private <T> ApiResponse<T> ok(T body) { return new ApiResponse<>(0,"演示",body,"mock"); }
+        EncounterDTO encounter(Long id) {
+            return new EncounterDTO(id,101L,201L,301L,501L,
+                    completed.containsValue(id) ? EncounterStatus.COMPLETED : EncounterStatus.IN_PROGRESS);
+        }
         @GetMapping("/api/v1/auth/me") Object me() { return ok(DOCTOR); }
         @GetMapping("/api/v1/encounters/{id}") Object visit(@PathVariable Long id) { return ok(visits.getEncounter(id)); }
+        // 只在独立演示中模拟一组的完成接口，状态随演示进程结束清除。
+        @PostMapping("/api/v1/encounters/{id}/complete")
+        synchronized Object complete(@PathVariable Long id,@RequestHeader("Idempotency-Key") String key) {
+            Long prior=completed.get(key);
+            if (key.isBlank() || (prior!=null && !prior.equals(id)) ||
+                    (prior==null && (!records.isArchived(id) || rx.hasDrafts(id)))) {
+                return org.springframework.http.ResponseEntity.status(409).body(
+                        new ApiResponse<>(10009,"请核对归档状态、处方草稿和请求键",null,"mock"));
+            }
+            completed.put(key,id);
+            return visit(id);
+        }
         @GetMapping("/api/v1/triage/encounters/{id}/summary")
         @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT) void empty() {}
         @GetMapping("/api/v1/prescriptions/diagnoses") Object diagnoses(@RequestParam Long encounterId) {
@@ -102,8 +121,7 @@ class RecordDemoTest {
     @Test
     void serve() throws InterruptedException {
         when(patients.getPatient(101L)).thenReturn(new PatientDTO(101L,"MR-TEST","演示",Gender.UNKNOWN,null));
-        when(encounters.getEncounter(anyLong())).thenAnswer(i->new EncounterDTO(i.getArgument(0),101L,
-                201L,301L,501L,EncounterStatus.IN_PROGRESS));
+        when(encounters.getEncounter(anyLong())).thenAnswer(i->fixtures.encounter(i.getArgument(0)));
         Object mutex = new Object();
         when(encounters.withWriteLock(anyLong(),any())).thenAnswer(i->{
             synchronized (mutex) {

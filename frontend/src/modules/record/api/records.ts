@@ -43,6 +43,9 @@ export const records = {
   },
   me: () => data<S['CurrentUserDTO']>(http.get('/auth/me')),
   encounter: (id: string) => data<S['EncounterDTO']>(http.get('/encounters/' + id)),
+  // 每次就诊只完成一次，刷新页面后重试仍复用同一键。
+  complete: (id: string) => data<S['EncounterDTO']>(
+    http.post('/encounters/' + id + '/complete', null, keyHeader('emr-complete-' + id))),
   async triage(id: string) {
     const response = await http.get('/triage/encounters/' + id + '/summary')
     if (response.status === 204) return undefined

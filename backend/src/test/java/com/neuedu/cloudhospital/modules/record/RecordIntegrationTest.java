@@ -105,6 +105,29 @@ class RecordIntegrationTest {
     }
 
     @Test
+    void directVisitCanRetryCompletionWithoutRearchiving() throws Exception {
+        var demo=new RecordDemoTest.Fixtures(encounters,diagnoses,prescriptions,queries);
+        when(encounters.getEncounter(601L)).thenAnswer(i->demo.encounter(601L));
+        String key="emr-complete-601";
+        String path=draft();
+        verify(triage,atLeastOnce()).findSummary(601L);
+        assertThat(queries.isArchived(601L)).isFalse();
+        assertThat(demo.complete(601L,key)).isInstanceOf(org.springframework.http.ResponseEntity.class);
+        call(send(path+"/archive",CONFIRM),200);
+        when(prescriptions.hasDrafts(601L)).thenReturn(true);
+        var conflict=(org.springframework.http.ResponseEntity<?>)demo.complete(601L,key);
+        assertThat(conflict.getStatusCode().value()).isEqualTo(409);
+        assertThat(encounters.getEncounter(601L).status()).isEqualTo(EncounterStatus.IN_PROGRESS);
+        assertThat(queries.isArchived(601L)).isTrue();
+        when(prescriptions.hasDrafts(601L)).thenReturn(false);
+        var result=demo.complete(601L,key);
+        assertThat(result).isInstanceOf(com.neuedu.cloudhospital.common.result.ApiResponse.class);
+        assertThat(demo.complete(601L,key)).isEqualTo(result);
+        assertThat(encounters.getEncounter(601L).status()).isEqualTo(EncounterStatus.COMPLETED);
+        assertThat(queries.listArchived(101L)).hasSize(1);
+    }
+
+    @Test
     void noPrescriptionArchiveAndPatientPermissions() throws Exception {
         assertThat(call(get(ROOT+"/health-profiles/101"),200).at("/data/allergies").isArray()).isTrue();
         String path=draft();
