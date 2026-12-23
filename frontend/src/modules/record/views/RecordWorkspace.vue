@@ -106,7 +106,7 @@ async function load() {
     dx.value = found.diagnoses
     rx.value = found.prescriptions
   } else {
-    const [diagnoses, prescriptions] = await Promise.all([records.diagnoses(e.encounterId), records.prescriptions(e.encounterId)])
+    const [diagnoses, prescriptions] = await clinicalSources(e.encounterId)
     dx.value = diagnoses
     rx.value = prescriptions
     clinical.value = { encounterId: e.encounterId, chiefComplaint: '', presentIllness: '' }
@@ -124,11 +124,12 @@ async function load() {
   if (e.status !== 'IN_PROGRESS' && !current) notice.value = '当前就诊未处于接诊中，暂不可填写。'
 }
 
-async function refreshClinicalSources() {
-  const id = visit.value!.encounterId
-  const [a, b] = await Promise.all([records.diagnoses(id), records.prescriptions(id)])
-  dx.value = a
-  rx.value = b
+async function clinicalSources(id: string) {
+  const result = await Promise.all([records.diagnoses(id), records.prescriptions(id)])
+  if (result.some(rows => rows.some(row => row.encounterId !== id || row.status !== 'CONFIRMED'))) {
+    throw new Error('诊断或处方与当前就诊不符，请重新载入核对')
+  }
+  return result
 }
 async function execute() {
   const encounterId = visit.value!.encounterId
@@ -148,8 +149,14 @@ function info() {
 }
 async function generate() {
   const clinicalInfo = info()
-  await refreshClinicalSources()
-  note.value = await records.note({ workflowId: flow.value!.workflowId, clinicalInfo, prescriptionIds: rxIds() })
+  const [diagnoses, prescriptions] = await clinicalSources(visit.value!.encounterId)
+  // 原文和来源一起更新，防止生成失败后旧原文混用新诊断。
+  const generated = await records.note({ workflowId: flow.value!.workflowId, clinicalInfo,
+    prescriptionIds: prescriptions.map(p => p.prescriptionId) })
+  if (generated.encounterId !== visit.value!.encounterId) throw new Error('诊疗记录与当前就诊不符')
+  dx.value = diagnoses
+  rx.value = prescriptions
+  note.value = generated
   notice.value = '诊疗记录已生成，请核对后提取或直接建立草稿。'
 }
 async function extract() {
@@ -162,9 +169,10 @@ async function save() {
   const before = record.value
   if (before) {
     if (!assessment.value.trim()) throw new Error('请填写诊疗意见')
-    await refreshClinicalSources()
+    const [, prescriptions] = await clinicalSources(visit.value!.encounterId)
     const next = await records.edit(before.summary.recordId, {
-      clinicalInfo, assessment: assessment.value, version: before.summary.version, prescriptionIds: rxIds(),
+      clinicalInfo, assessment: assessment.value, version: before.summary.version,
+      prescriptionIds: prescriptions.map(p => p.prescriptionId),
     })
     const changed = JSON.stringify([before.diagnoses, before.prescriptions]) !== JSON.stringify([next.diagnoses, next.prescriptions])
     apply(next)
