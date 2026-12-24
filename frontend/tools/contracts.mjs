@@ -33,6 +33,10 @@ assert(!acceptsBooking({ confirmed: true }), '挂号必须选择排班')
 assert(!acceptsBooking({ scheduleId: '401' }), '挂号不得省略确认')
 assert(!acceptsBooking({ ...direct, confirmed: false }), '未确认不得挂号')
 
+const summary = api.paths['/triage/encounters/{id}/summary'].get.responses
+assert(summary[200].content['application/json'].schema.required.includes('data'))
+assert(summary[204] && !('content' in summary[204]), '无摘要必须返回 204 且无响应体')
+assert.equal(summary[404].content['application/json'].example.code, 10004)
 const ids = new Set()
 const groups = spec.tags.map(() => [])
 const pretty = x => '\n```json\n' + JSON.stringify(x, null, 2) + '\n```\n'
@@ -61,7 +65,7 @@ for (const [path, methods] of Object.entries(api.paths)) {
     }
     const body = op.requestBody && example(op.requestBody.content, id)
     const success = example(op.responses[200].content, id)
-    const errors = Object.entries(op.responses).filter(([code]) => code !== '200')
+    const errors = Object.entries(op.responses).filter(([code]) => code !== '200' && code !== '204')
       .map(([code, r]) => code + ' / ' + example(r.content, id).code + ' ' + r.description)
     const params = op.parameters.map(p => [p.in, p.name, schemaName(p.schema), p.required ? '必填' : '可选', p.description].join(' | '))
     const table = params.length ? '| 位置 | 参数 | 类型 | 约束 | 说明 |\n|---|---|---|---|---|\n| ' + params.join(' |\n| ') + ' |' : '无路径、查询及额外请求头参数。'
@@ -79,7 +83,7 @@ ${table}
 ${body ? '**请求体 ' + bodyName + '**\n' + pretty(body) : '无请求体。'}
 
 **成功响应 · ApiResponse&lt;${result.replace('<','&lt;').replace('>','&gt;')}&gt;**
-${pretty(success)}
+${pretty(success)}${op.responses[204] ? '\n**204 No Content**　' + op.responses[204].description + '。\n' : ''}
 **异常**　${errors.join('，')}。
 `)
   }
