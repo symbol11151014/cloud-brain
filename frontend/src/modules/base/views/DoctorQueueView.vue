@@ -1,0 +1,201 @@
+<script setup lang="ts">
+// 医生候诊列表：按状态筛选就诊，查看患者基础信息与导诊摘要（200/204/404 契约），一键开始接诊。
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { isAxiosError } from 'axios'
+import { useAuthStore } from '../stores/auth'
+import { queries, type S } from '../api/queries'
+import { loadTriageSummary } from '../../../api/triageSummary'
+
+const router = useRouter()
+const auth = useAuthStore()
+
+const STATUSES = [
+  { value: 'WAITING', label: '候诊中' },
+  { value: 'IN_PROGRESS', label: '接诊中' },
+  { value: 'COMPLETED', label: '已完成' },
+  { value: '', label: '全部' },
+]
+const STATUS_LABEL: Record<string, string> = { WAITING: '候诊中', IN_PROGRESS: '接诊中', COMPLETED: '已完成' }
+
+const status = ref('WAITING')
+const rows = ref<S['EncounterDTO'][]>([])
+const patients = ref<Record<string, S['PatientDTO']>>({})
+const departments = ref<Record<string, string>>({})
+const doctorName = ref('')
+const selected = ref<S['EncounterDTO']>()
+const summary = ref<S['TriageSummaryDTO']>()
+const summaryMissing = ref(false)
+const summaryError = ref('')
+const summaryBusy = ref(false)
+const busy = ref(false)
+const error = ref('')
+const notice = ref('')
+const starting = ref(false)
+
+const patientOf = (row: S['EncounterDTO']) => patients.value[row.patientId]
+const nameOf = (row: S['EncounterDTO']) => patientOf(row)?.name || '患者 ' + row.patientId
+const deptOf = (id?: string) => id ? departments.value[id] || ('科室 ' + id) : '未推荐'
+const genderLabel = (gender?: S['Gender']) => gender === 'MALE' ? '男' : gender === 'FEMALE' ? '女' : '未知'
+
+function ageOf(birthDate?: string) {
+  if (!birthDate) return '未知'
+  const born = new Date(birthDate)
+  if (Number.isNaN(born.getTime())) return '未知'
+  const now = new Date()
+  let years = now.getFullYear() - born.getFullYear()
+  if (now.getMonth() < born.getMonth() || (now.getMonth() === born.getMonth() && now.getDate() < born.getDate())) years--
+  return years >= 0 && years < 130 ? years + ' 岁' : '未知'
+}
+
+const queueEmpty = computed(() => !busy.value && !rows.value.length)
+
+async function load() {
+  busy.value = true
+  error.value = notice.value = ''
+  try {
+    rows.value = await queries.encounters(status.value || undefined)
+    selected.value = undefined
+    summary.value = undefined
+    // 就诊列表不带患者与科室名称，并行补齐；个别档案暂不可读不影响列表展示。
+    const ids = [...new Set(rows.value.map(row => row.patientId))]
+    const results = await Promise.allSettled(ids.map(async id => {
+      if (!patients.value[id]) patients.value[id] = await queries.patient(id)
+    }))
+    const failed = results.filter(r => r.status === 'rejected').length
+    if (failed) notice.value = `${failed} 位患者档案暂不可读（就诊关联数据可能未初始化），已用编号兜底显示。`
+  } catch (e) {
+    error.value = isAxiosError(e)
+      ? e.response?.data?.message || '候诊列表读取失败，请检查登录状态与联调环境'
+      : e instanceof Error ? e.message : '操作失败'
+  } finally { busy.value = false }
+}
+
+async function select(row: S['EncounterDTO']) {
+  selected.value = row
+  summary.value = undefined
+  summaryMissing.value = false
+  summaryError.value = ''
+  summaryBusy.value = true
+  try {
+    // 复用统一的导诊摘要契约适配：200 返回摘要，204 无摘要，404 报错。
+    const found = await loadTriageSummary(row.encounterId)
+    if (found) summary.value = found
+    else summaryMissing.value = true
+  } catch (e) {
+    summaryError.value = e instanceof Error ? e.message : '导诊摘要读取失败'
+  } finally { summaryBusy.value = false }
+}
+
+async function start(row: S['EncounterDTO']) {
+  if (starting.value) return
+  if (!window.confirm(`确认为「${nameOf(row)}」开始接诊？接诊后将进入问诊工作台。`)) return
+  starting.value = true
+  error.value = notice.value = ''
+  try {
+    const result = await queries.start(row.encounterId)
+    notice.value = '已开始接诊，正在进入问诊工作台…'
+    await router.push('/prescription/' + result.encounterId)
+  } catch (e) {
+    error.value = isAxiosError(e)
+      ? e.response?.data?.message || '开始接诊失败，请稍后重试'
+      : e instanceof Error ? e.message : '操作失败'
+  } finally { starting.value = false }
+}
+
+function leave() {
+  auth.logout()
+  router.replace('/login')
+}
+
+onMounted(async () => {
+  if (auth.user?.doctorId) {
+    try { doctorName.value = (await queries.doctor(auth.user.doctorId)).name } catch { doctorName.value = '' }
+  }
+  try {
+    departments.value = Object.fromEntries((await queries.departments()).map(d => [d.departmentId, d.name]))
+  } catch { departments.value = {} }
+  await load()
+})
+</script>
+
+<template>
+  <main class="base">
+    <header>
+      <div class="line">
+        <div class="brand"><span aria-hidden="true">医</span></div>
+        <h1>医生候诊工作台</h1>
+        <small v-if="doctorName">{{ doctorName }}</small>
+      </div>
+      <button @click="leave">退出登录</button>
+    </header>
+
+    <div v-if="error" class="banner error" role="alert">{{ error }}</div>
+    <div v-else-if="notice" class="banner" role="status">{{ notice }}</div>
+
+    <div class="layout">
+      <section>
+        <h2>就诊名单</h2>
+        <div class="line filter">
+          <button v-for="item in STATUSES" :key="item.label" class="row"
+            :class="{ selected: status === item.value }" @click="status = item.value; load()">
+            {{ item.label }}
+          </button>
+          <button class="row" :disabled="busy" @click="load">刷 新</button>
+        </div>
+        <p v-if="busy" role="status">正在读取就诊列表…</p>
+        <p v-else-if="queueEmpty" class="blank">当前筛选下暂无就诊记录。</p>
+        <button v-else v-for="row in rows" :key="row.encounterId" class="row"
+          :class="{ selected: selected?.encounterId === row.encounterId }" @click="select(row)">
+          #{{ row.encounterId }} · {{ deptOf(row.departmentId) }} · {{ nameOf(row) }} · {{ STATUS_LABEL[row.status] }}
+        </button>
+      </section>
+
+      <section v-if="selected">
+        <h2>患者信息</h2>
+        <dl>
+          <dt>姓名</dt><dd>{{ nameOf(selected) }}</dd>
+          <dt>性别</dt><dd>{{ genderLabel(patientOf(selected)?.gender) }}</dd>
+          <dt>年龄</dt><dd>{{ ageOf(patientOf(selected)?.birthDate) }}</dd>
+          <dt>病历号</dt><dd>{{ patientOf(selected)?.medicalRecordNo || '暂不可读' }}</dd>
+          <dt>科室</dt><dd>{{ deptOf(selected.departmentId) }}</dd>
+          <dt>就诊编号</dt><dd>{{ selected.encounterId }}</dd>
+          <dt>状态</dt><dd>{{ STATUS_LABEL[selected.status] }}</dd>
+        </dl>
+
+        <h3>导诊摘要</h3>
+        <p v-if="summaryBusy" role="status">正在读取导诊摘要…</p>
+        <template v-else-if="summary">
+          <dl>
+            <dt>主诉</dt><dd>{{ summary.chiefComplaint }}</dd>
+            <dt>症状</dt><dd>{{ summary.symptoms.join('、') }}</dd>
+            <dt>持续时间</dt><dd>{{ summary.duration || '未提供' }}</dd>
+            <dt>建议科室</dt><dd>{{ deptOf(summary.recommendedDepartmentId) }}</dd>
+          </dl>
+        </template>
+        <p v-else-if="summaryMissing">本次就诊没有导诊摘要，可开始接诊后在问诊工作台手动录入。</p>
+        <p v-else-if="summaryError" class="banner error" role="alert">{{ summaryError }}</p>
+
+        <div class="actions">
+          <button v-if="selected.status === 'WAITING'" class="primary" :disabled="starting"
+            @click="start(selected)">
+            {{ starting ? '开始接诊中…' : '开始接诊' }}
+          </button>
+          <button v-else-if="selected.status === 'IN_PROGRESS'" @click="router.push('/prescription/' + selected.encounterId)">
+            进入问诊工作台
+          </button>
+        </div>
+      </section>
+
+      <section v-else class="blank">
+        <p>请在左侧选择一条就诊记录查看患者信息与导诊摘要。</p>
+      </section>
+    </div>
+  </main>
+</template>
+
+<style scoped>
+.line.filter { margin-top:0; flex-wrap:wrap }
+dl dt { min-width:64px }
+</style>
+<style scoped src="./workspace.css"></style>
