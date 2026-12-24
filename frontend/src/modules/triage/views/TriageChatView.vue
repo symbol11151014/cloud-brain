@@ -200,6 +200,7 @@ const QUICK_QUESTIONS = [
   '孩子发烧38度5，还拉肚子',
   '最近心慌手抖，吃得多还瘦',
 ]
+// TODO(联调后): 会话缓存需按患者身份区分（如 triage.sessionId.<patientId>），避免切换账号时恢复其他患者的会话；正式登录(CurrentUserDTO)上线后处理
 const SESSION_KEY = 'triage.sessionId'
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
 

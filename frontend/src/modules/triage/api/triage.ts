@@ -17,20 +17,26 @@ import type {
 } from '../types/triage'
 
 /**
+ * 环境判断：pnpm dev 本地开发为 true，pnpm build 生产构建为 false（Vite 内置，无需配置）。
+ */
+const IS_LOCAL_DEV = import.meta.env.DEV
+
+/**
  * 联调开关（拆两组）：
  * - USE_MOCK_CHAT：聊天四接口（创建会话/发消息/历史/摘要）。false = 已对接张潇予的本地联调环境
  *   （H2 内存库，无需 MySQL/登录认证，对接文档见 docs/development/triage-local.md）。
- * - USE_MOCK_BOOKING：科室/医生推荐与挂号。后端尚未提供，保持 true 走模拟数据。
- * 正式登录认证上线后：删除 LOCAL_TRIAGE_HEADERS，身份由公共拦截器统一处理。
+ * - USE_MOCK_BOOKING：科室/医生推荐与挂号。后端尚未交付，仅在本地开发模式启用模拟数据；
+ *   生产构建自动关闭，避免正式环境出现模拟挂号成功。
+ * - LOCAL_TRIAGE_HEADERS：本地联调专用身份头（docs/development/triage-local.md 约定
+ *   Bearer demo-101），仅本地开发模式挂载；正式登录（JWT）上线后由公共拦截器统一处理，
+ *   到时删除本常量即可。
  */
 const USE_MOCK_CHAT = false
-const USE_MOCK_BOOKING = true
+export const USE_MOCK_BOOKING = IS_LOCAL_DEV
 
-/**
- * 本地联调专用身份头（docs/development/triage-local.md 约定 Bearer demo-101）。
- * 仅挂在导诊聊天四接口上，不改动公共拦截器；正式环境启用后整体移除。
- */
-const LOCAL_TRIAGE_HEADERS = { Authorization: 'Bearer demo-101' }
+const LOCAL_TRIAGE_HEADERS: Record<string, string> = IS_LOCAL_DEV
+  ? { Authorization: 'Bearer demo-101' }
+  : {}
 
 /** 统一解包 ApiResponse：code != 0 视为业务失败 */
 function unwrap<T>(payload: ApiResponse<T>): T {
@@ -667,10 +673,18 @@ function buildMockDoctors(departmentId: string, visitDate: string): DoctorMatch[
   const chiefDoctor = { doctorId: `${departmentId}-C`, name: pool.chief, departmentId, title: '主任医师', specialty: pool.specialties[0] }
   const associateDoctor = { doctorId: `${departmentId}-A`, name: pool.associate, departmentId, title: '副主任医师', specialty: pool.specialties[1] }
 
+  // 按日期生成稳定的余号偏移（-1/0/1），让不同日期的号源有差异，同一天刷新结果不变
+  const dateSeed = Number(visitDate.slice(-2)) + visitDate.length
+  const dateOffset = (dateSeed % 3) - 1
+
   const quotaOf = (scheduleId: string): number => {
     const key = quotaKey(departmentId, visitDate, scheduleId)
-    const current = mockQuotaLedger.get(key)
-    if (current === undefined) mockQuotaLedger.set(key, MOCK_QUOTA_BASE[scheduleId] ?? 0)
+    if (!mockQuotaLedger.has(key)) {
+      const base = MOCK_QUOTA_BASE[scheduleId] ?? 0
+      // 407 保留为约满演示场次；其余场次按日期偏移，且不小于 0
+      const seeded = scheduleId === '407' ? 0 : Math.max(0, base + dateOffset)
+      mockQuotaLedger.set(key, seeded)
+    }
     return mockQuotaLedger.get(key) as number
   }
 

@@ -15,7 +15,7 @@
       show-icon
       :closable="false"
       title="直接挂号"
-      description="您可以直接选择科室和医生，无需先完成 AI 导诊。"
+      description="您已跳过 AI 导诊，下方展示全部可预约科室；也可以返回 AI 导诊获取智能推荐。"
       class="booking-alert"
     />
 
@@ -54,7 +54,7 @@
         <el-button type="primary" @click="loadDepartments">重新加载</el-button>
       </el-empty>
 
-      <el-collapse class="all-dept-collapse">
+      <el-collapse v-if="sessionId" class="all-dept-collapse">
         <el-collapse-item :title="`没找到合适的？查看全部科室（${allDepartments.length} 个）`" name="all">
           <div class="all-dept-grid">
             <div
@@ -80,14 +80,26 @@
 
       <div class="filter-row">
         <el-button text @click="step = 0">← 返回选择科室</el-button>
-        <el-date-picker
-          v-model="visitDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          :disabled-date="disabledDate"
-          placeholder="选择就诊日期"
-          @change="loadDoctors"
-        />
+        <div class="date-switch">
+          <el-button
+            v-for="quick in quickDates"
+            :key="quick.value"
+            size="small"
+            :type="visitDate === quick.value ? 'primary' : 'default'"
+            @click="changeVisitDate(quick.value)"
+          >
+            {{ quick.label }}
+          </el-button>
+          <el-date-picker
+            v-model="visitDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled-date="disabledDate"
+            placeholder="更多日期"
+            style="width: 8.2rem"
+            @change="loadDoctors"
+          />
+        </div>
       </div>
 
       <el-alert v-if="docError" type="error" :title="docError" show-icon class="booking-alert" @close="docError = ''" />
@@ -228,12 +240,14 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
+  createSession,
   getRegistrationDetail,
   listAllDepartments,
   recommendDepartments,
   recommendDoctors,
   registerPatient,
   scheduleSessionLabel,
+  USE_MOCK_BOOKING,
 } from '../api/triage'
 import type {
   BookingRequest,
@@ -268,13 +282,24 @@ const pendingDepartmentId = ref('')
 const pendingDepartmentName = ref('')
 const patientLabel = '当前登录患者'
 
-const dateOptions = computed(() => {
-  const date = new Date()
+function formatDate(date: Date): string {
   const year = date.getFullYear()
   const month = `${date.getMonth() + 1}`.padStart(2, '0')
   const day = `${date.getDate()}`.padStart(2, '0')
   return `${year}-${month}-${day}`
-})
+}
+
+/** 快捷日期切换：今天/明天/后天，一步到位，日期选择器仍可选更远的日期 */
+const quickDates = computed(() =>
+  [0, 1, 2].map((offset) => {
+    const date = new Date()
+    date.setDate(date.getDate() + offset)
+    return {
+      label: offset === 0 ? '今天' : offset === 1 ? '明天' : '后天',
+      value: formatDate(date),
+    }
+  }),
+)
 
 /** 医生分组：同一医生的多场次归到一张卡片里，按医院放号的样式展示 */
 const doctorGroups = computed(() => {
@@ -303,7 +328,7 @@ function disabledDate(date: Date): boolean {
 }
 
 onMounted(async () => {
-  visitDate.value = dateOptions.value
+  visitDate.value = quickDates.value[0].value
   await loadDepartments()
   try {
     allDepartments.value = await listAllDepartments()
@@ -318,15 +343,11 @@ async function loadDepartments() {
   try {
     departments.value = sessionId.value
       ? await recommendDepartments(sessionId.value)
-      : [{
-          department: {
-            departmentId: '301',
-            code: 'GP',
-            name: '全科门诊',
-            description: '直接挂号入口：请选择适合您当前需求的就诊科室。',
-          },
-          reason: '直接挂号，请先选择科室',
-        }]
+      // 直接挂号：不经过 AI 导诊，展示全部可预约科室目录
+      : (await listAllDepartments()).map((department) => ({
+          department,
+          reason: '直接挂号 · 可预约',
+        }))
   } catch (error) {
     deptError.value = error instanceof Error ? error.message : '获取推荐科室失败'
   } finally {
@@ -342,13 +363,24 @@ function pickDepartment(departmentId: string, departmentName: string) {
   void loadDoctors()
 }
 
+/** 快捷日期切换：切换后重新加载对应日期的排班 */
+async function changeVisitDate(date: string) {
+  if (!date || date === visitDate.value || docLoading.value) return
+  visitDate.value = date
+  await loadDoctors()
+}
+
 async function loadDoctors() {
   if (!pendingDepartmentId.value || !visitDate.value) return
   docLoading.value = true
   docError.value = ''
   try {
-    // 当前医生推荐契约路径要求会话编号；直接挂号暂无会话时使用空字符串占位。
-    // TODO：确认后端提供不依赖 sessionId 的医生/排班查询接口后，替换此兼容调用。
+    // 直接挂号（无导诊会话）：真实接口模式下，医生推荐契约路径要求会话编号，
+    // 先创建一个技术会话承载查询；模拟模式下跳过，不产生额外请求。
+    if (!sessionId.value && !USE_MOCK_BOOKING) {
+      const session = await createSession()
+      sessionId.value = session.sessionId
+    }
     doctors.value = await recommendDoctors(sessionId.value, {
       departmentId: pendingDepartmentId.value,
       visitDate: visitDate.value,
@@ -478,6 +510,7 @@ function backToChat() {
 .description { min-height: 2.6rem; margin: .5rem 0; color: var(--med-muted); font-size: .84rem; line-height: 1.6; }
 .reason-line { margin-top: .7rem; }
 .filter-row { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin: .7rem 0; }
+.date-switch { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .doctor-list { display: grid; grid-template-columns: 1fr; gap: 1rem; }
 .doctor-group-card { border: 1px solid var(--med-line); border-radius: var(--med-card-radius); }
 .doctor-header { display: flex; align-items: center; gap: .6rem; padding-bottom: .6rem; border-bottom: 1px solid var(--med-line); }
@@ -512,6 +545,7 @@ function backToChat() {
   .page-header { align-items: flex-start; }
   .filter-row { align-items: flex-start; flex-direction: column; }
   .filter-row .el-date-editor { width: 100%; }
+  .date-switch { width: 100%; }
   .error-actions { align-items: flex-start; flex-direction: column; }
 }
 </style>
