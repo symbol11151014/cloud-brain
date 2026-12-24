@@ -139,11 +139,11 @@ class RxDatabaseTest {
         assertTrue(queries.listConfirmedPrescriptions(601L).isEmpty());
         var v2=workflow.edit(draft.prescriptionId(),new Edit(1,List.of(line)));
         var saved=workflow.confirm(v2.prescriptionId(),new Confirm(2,true),"confirm");
-        assertEquals(3,saved.version());
+        assertEquals(2,saved.version());
         var history=workflow.history(saved.prescriptionId());
-        assertEquals(List.of(3,2,1),history.stream().map(v->v.prescription().version()).toList());
-        assertEquals(DrugRisk.BLOCK,history.get(2).evidence().risk());
-        assertEquals(2,history.get(2).prescription().items().size());
+        assertEquals(List.of(2,1),history.stream().map(v->v.prescription().version()).toList());
+        assertEquals(DrugRisk.BLOCK,history.get(1).evidence().risk());
+        assertEquals(2,history.get(1).prescription().items().size());
         assertEquals(DrugRisk.PASS,history.get(0).evidence().risk());
         assertEquals(1,history.get(0).prescription().items().size());
         assertThrows(RxFailure.class,()->workflow.evidence(saved.prescriptionId(),1));

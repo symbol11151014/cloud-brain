@@ -162,7 +162,6 @@ public class RxWorkflow {
             var rx=queries.detail(id);
             require(rx.status()==PrescriptionStatus.DRAFT && rx.version()==req.version(),409,"草稿已变化");
             requireComplete(rx);
-            var evidence=evidenceFor(rx);
             require("AI_PASS".equals(db.latestAuditRisk(id,req.version())),422,"请先对当前版本检查用药风险");
             try {
                 var recorded=json.readTree(db.latestAuditFindings(id,req.version()));
@@ -174,9 +173,7 @@ public class RxWorkflow {
             var time=LocalDateTime.now(ZoneId.of("Asia/Shanghai")).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             require(db.confirm(id,req.version(),time)==1,409,"草稿已变更");
             db.audit(id,req.version(),"CONFIRMED",json.valueToTree(List.of()).toString());
-            var saved=queries.detail(id);
-            append("医生确认",saved,evidence);
-            return saved;
+            return queries.detail(id);
         }));
     }
 }

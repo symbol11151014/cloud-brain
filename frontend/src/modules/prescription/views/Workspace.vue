@@ -15,8 +15,20 @@ const {id}=defineProps<{id:string}>()
 const visit=ref<EncounterDTO>(), patient=ref<PatientDTO>(), profile=ref<HealthProfileDTO>()
 const catalog=JSON.parse(document.querySelector('script#rx-training')?.textContent||'[]') as string[][]
 const training=catalog.length>0
+type DemoCaseOption={id:string;title:string;description:string}
+const demoCases:DemoCaseOption[]=[
+  {id:'allergy',title:'新建过敏演示病例',description:'每次创建全新就诊，只带入西替利嗪过敏史'},
+  {id:'new',title:'新建随机病例',description:'进入原有的新病例演示流程'},
+]
+const casePickerOpen=ref(false)
 function newCase(){
-  if(!dirty.value||windowConfirm())location.assign('/new-case')
+  if(!dirty.value||windowConfirm())casePickerOpen.value=true
+}
+function openCase(option:DemoCaseOption){
+  casePickerOpen.value=false
+  if(option.id==='new'){location.assign('/new-case');return}
+  if(option.id==='allergy'){location.assign('/new-allergy-case');return}
+  if(option.id!==id)location.assign('/prescription/'+option.id)
 }
 const info=reactive<ClinicalInfoDTO>({encounterId:id,chiefComplaint:'',presentIllness:''})
 const dxList=ref<DiagnosisDTO[]>([]), dxId=ref(''), suggestions=ref<Suggestion[]>([])
@@ -142,14 +154,18 @@ function replace(o:PrescriptionDTO){
   choose(o)
   orders.value=[o,...orders.value.filter(x=>x.prescriptionId!==o.prescriptionId)]
 }
-const summaryNotice=ref('')
+const summaryError=ref('')
 async function prefill(){
-  const s=await rx.summary(id)
-  summaryNotice.value=s ? '' : '本次就诊无导诊摘要，请手动录入。'
-  if(!s)return
-  const symptoms=s.symptoms.map(x=>x.trim()).filter(Boolean).join('、')
-  if(!info.chiefComplaint)info.chiefComplaint=s.chiefComplaint.trim()
-  if(!info.presentIllness&&symptoms)info.presentIllness=[symptoms,s.duration?.trim()].filter(Boolean).join('，')
+  try{
+    const s=await rx.summary(id)
+    if(!s){summaryError.value='本次就诊无导诊摘要，请手动录入。';return}
+    summaryError.value=''
+    const symptoms=s.symptoms.map(x=>x.trim()).filter(Boolean).join('、')
+    if(!info.chiefComplaint)info.chiefComplaint=s.chiefComplaint.trim()
+    if(!info.presentIllness&&symptoms)info.presentIllness=[symptoms,s.duration?.trim()].filter(Boolean).join('，')
+  }catch(e){
+    summaryError.value=e instanceof Error ? e.message : '导诊摘要读取失败，请手动录入'
+  }
 }
 // Only virtual preview cases may keep unsent text across a tab refresh.
 const draftKey='rx:preview:clinical:'+id
@@ -350,6 +366,7 @@ async function compose(){
     const result=await once(['ai-plan',body,current?.prescriptionId,current?.version],k=>current
       ?rx.recompose(current.prescriptionId,current.version,body,k):rx.compose(body,k))
     replace(result.prescription)
+    excludedCandidates.value=[]
     decision.value=result.decision
     usage.value=result.usage
   }finally{phase.value=''}
@@ -426,14 +443,14 @@ function save(){
           <h2 class="clinical-title">临床信息</h2>
           <p class="past">既往史　{{profile?.pastHistory||'待核对'}}</p>
           <template v-if="active">
-            <p v-if="summaryNotice" role="status">{{summaryNotice}}</p>
+            <p v-if="summaryError" role="alert">{{summaryError}}</p>
             <RecordHistory :patient="visit.patientId" :encounter="id" @cite="text=>{info.treatmentHistory=text;suggestions=[]}"/>
             <label v-if="info.treatmentHistory!==undefined">相关诊疗史<textarea v-model="info.treatmentHistory" @input="suggestions=[]"></textarea></label>
             <label>主诉<input ref="complaintField" v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
             <label>现病史<textarea ref="illnessField" v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
             <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=distinctSuggestions(await rx.suggest(info));suggestionsOpen=true;if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
-            <button v-if="suggestions.length&&!suggestionsOpen" type="button" class="manual-title" @click="suggestionsOpen=true">查看诊断建议</button>
+            <button v-if="suggestions.length" type="button" class="manual-title suggestion-toggle" :aria-expanded="suggestionsOpen" @click="suggestionsOpen=!suggestionsOpen">{{suggestionsOpen?'收起诊断建议':'查看诊断建议'}}</button>
             <div v-for="(s,i) in (suggestionsOpen?suggestions:[])" :key="i" class="dx-pick">
               <div class="dx-top">
                 <label><input type="checkbox" :checked="checkedDx.includes(i)" @change="toggleDx(i,s)">
@@ -466,7 +483,7 @@ function save(){
           </div>
         </section>
         <section class="card rx-panel">
-          <div class="rx-body">
+          <div class="rx-body" :class="{'has-recommendations':candidates.length||excludedCandidates.length}">
           <h2 class="detail-title">处方明细 <small v-if="dxName">· {{dxName}}</small> <small v-if="order">第 {{order.version}} 版 · {{order.status==='DRAFT'?'草稿':'已确认'}}</small>
             <EvidencePanel v-if="order" :key="order.prescriptionId+'-'+order.version" :order="order" :dirty="dirty"/>
           </h2>
@@ -486,7 +503,8 @@ function save(){
               </form>
               <button class="choice" v-for="d in results" :disabled="lines.some(i=>i.drugId===d.drugId)" :key="d.drugId" @click="includeDrug(d)">＋ {{d.name}} · {{d.specification}}</button>
             </div>
-          <div v-for="(c,i) in candidates" :key="c.drug.drugId" class="hint">
+          <div v-if="candidates.length||excludedCandidates.length" class="recommendation-results">
+          <div v-for="(c,i) in candidates" :key="c.drug.drugId" class="hint recommendation-card">
             <div class="drug-pick"><label><input type="checkbox" v-model="selectedDrugs" :value="c.drug.drugId">{{i+1}}　{{c.drug.name}}</label>
             <button @click="rejectDrug(c.drug.drugId)">驳回</button></div><div>{{c.reason}}</div>
             <details v-if="c.paths?.some(p=>p.risk==='PASS' && p.reason!=='成分关系')" class="evidence-details">
@@ -508,6 +526,7 @@ function save(){
               </div>
             </div>
           </details>
+          </div>
           <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<template v-if="decision.reviewPoints"><br><b>注意事项　</b>{{decision.reviewPoints}}</template></div>
           <div v-if="!order&&!candidates.length" class="sheet">
             <table><thead><tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th></tr></thead></table>
@@ -588,6 +607,22 @@ function save(){
       </section>
     </fieldset>
   </main>
+  <div v-if="casePickerOpen" class="case-picker-mask" @click.self="casePickerOpen=false">
+    <section class="case-picker" role="dialog" aria-modal="true" aria-labelledby="case-picker-title">
+      <div class="case-picker-titlebar">
+        <h2 id="case-picker-title">选择病例</h2>
+        <button type="button" class="case-picker-close" @click="casePickerOpen=false">关闭</button>
+      </div>
+      <p class="case-picker-lead">选一个病例开始演示。</p>
+      <div class="case-picker-list">
+        <button v-for="option in demoCases" :key="option.id" type="button" class="case-option" @click="openCase(option)">
+          <strong>{{option.title}}</strong>
+          <span>{{option.id==='new'?'新病例':'就诊编号 '+option.id}}</span>
+          <small>{{option.description}}</small>
+        </button>
+      </div>
+    </section>
+  </div>
 </div>
 </template>
 
