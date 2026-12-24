@@ -2,9 +2,11 @@ package com.neuedu.cloudhospital.modules.triage.mapper;
 
 import com.neuedu.cloudhospital.common.result.PageResult;
 import com.neuedu.cloudhospital.shared.dto.EncounterDTO;
+import com.neuedu.cloudhospital.shared.dto.EncounterQueueItemDTO;
 import com.neuedu.cloudhospital.shared.dto.RegistrationDTO;
 import com.neuedu.cloudhospital.shared.enums.EncounterStatus;
 import com.neuedu.cloudhospital.shared.enums.RegistrationStatus;
+import com.neuedu.cloudhospital.shared.enums.VisitSlot;
 import java.sql.PreparedStatement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -29,9 +31,20 @@ public class RegistrationStore {
             long departmentId,
             long registrationId,
             EncounterStatus status,
-            RegistrationStatus registrationStatus) {
+            RegistrationStatus registrationStatus,
+            String patientName,
+            String medicalRecordNo,
+            int queueNumber,
+            LocalDate visitDate,
+            VisitSlot timeSlot,
+            String departmentName) {
         public EncounterDTO toDto() {
             return new EncounterDTO(encounterId, patientId, doctorId, departmentId, registrationId, status);
+        }
+
+        public EncounterQueueItemDTO toQueueItem() {
+            return new EncounterQueueItemDTO(encounterId, patientId, doctorId, departmentId, registrationId,
+                    patientName, medicalRecordNo, queueNumber, departmentName, visitDate, timeSlot, status);
         }
     }
 
@@ -45,14 +58,23 @@ public class RegistrationStore {
             rs.getLong("department_id"),
             rs.getLong("registration_id"),
             EncounterStatus.valueOf(rs.getString("encounter_status")),
-            RegistrationStatus.valueOf(rs.getString("registration_status")));
+            RegistrationStatus.valueOf(rs.getString("registration_status")),
+            rs.getString("patient_name"),
+            rs.getString("medical_record_no"),
+            rs.getInt("queue_number"),
+            rs.getObject("visit_date", LocalDate.class),
+            VisitSlot.valueOf(rs.getString("time_slot")),
+            rs.getString("department_name"));
 
     private static final String ENCOUNTER_SELECT = """
             SELECT e.id AS encounter_id, e.patient_id, e.doctor_id, e.department_id,
                    e.registration_id, e.status AS encounter_status,
-                   r.status AS registration_status
+                   r.status AS registration_status, r.patient_name, r.medical_record_no,
+                   r.queue_number, s.visit_date, s.time_slot, d.name AS department_name
             FROM base_encounter e
             JOIN triage_registration r ON r.id = e.registration_id
+            JOIN base_schedule s ON s.id = r.schedule_id
+            JOIN base_department d ON d.id = e.department_id
             """;
 
     private static final RowMapper<RegistrationDTO> REGISTRATION = (rs, rowNum) -> new RegistrationDTO(
@@ -110,11 +132,25 @@ public class RegistrationStore {
         return count != null && count > 0;
     }
 
-    public long insertRegistration(Long sessionId, long patientId, long scheduleId) {
+    public int nextQueueNumber(long scheduleId) {
+        // reserve() holds the schedule row lock through commit, serializing queue number assignment.
+        List<Integer> last = db.query("""
+                        SELECT queue_number FROM triage_registration
+                        WHERE schedule_id = ? ORDER BY queue_number DESC LIMIT 1 FOR UPDATE
+                        """,
+                (rs, rowNum) -> rs.getInt("queue_number"), scheduleId);
+        return last.isEmpty() ? 1 : last.get(0) + 1;
+    }
+
+    public long insertRegistration(
+            Long sessionId, long patientId, long scheduleId, String patientName,
+            String medicalRecordNo, int queueNumber) {
         return insert("""
-                INSERT INTO triage_registration(session_id, patient_id, schedule_id, status, created_at, updated_at)
-                VALUES (?, ?, ?, 'BOOKED', ?, ?)
-                """, sessionId, patientId, scheduleId, now(), now());
+                INSERT INTO triage_registration(
+                    session_id, patient_id, schedule_id, patient_name, medical_record_no,
+                    queue_number, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'BOOKED', ?, ?)
+                """, sessionId, patientId, scheduleId, patientName, medicalRecordNo, queueNumber, now(), now());
     }
 
     public long insertEncounter(long registrationId, long patientId, long doctorId, long departmentId) {
@@ -199,25 +235,29 @@ public class RegistrationStore {
         }
     }
 
-    public PageResult<EncounterDTO> pageForPatient(
+    public PageResult<EncounterQueueItemDTO> pageForPatient(
             long patientId, EncounterStatus status, int pageNum, int pageSize) {
-        return page("e.patient_id = ?", patientId, status, pageNum, pageSize);
+        return page("e.patient_id = ?", patientId, status, false, pageNum, pageSize);
     }
 
-    public PageResult<EncounterDTO> pageForDoctor(
+    public PageResult<EncounterQueueItemDTO> pageForDoctor(
             long doctorId, EncounterStatus status, int pageNum, int pageSize) {
-        return page("e.doctor_id = ?", doctorId, status, pageNum, pageSize);
+        return page("e.doctor_id = ?", doctorId, status, true, pageNum, pageSize);
     }
 
-    private PageResult<EncounterDTO> page(
-            String ownerPredicate, long ownerId, EncounterStatus status, int pageNum, int pageSize) {
+    private PageResult<EncounterQueueItemDTO> page(
+            String ownerPredicate, long ownerId, EncounterStatus status, boolean doctorQueue,
+            int pageNum, int pageSize) {
         String where = " WHERE " + ownerPredicate + (status == null ? "" : " AND e.status = ?");
         Object[] params = status == null ? new Object[] {ownerId} : new Object[] {ownerId, status.name()};
         Integer total = db.queryForObject(
                 "SELECT COUNT(*) FROM base_encounter e" + where, Integer.class, params);
-        var records = db.query(ENCOUNTER_SELECT + where + " ORDER BY e.created_at DESC, e.id DESC LIMIT ? OFFSET ?",
+        String order = doctorQueue && status == EncounterStatus.WAITING
+                ? " ORDER BY s.visit_date ASC, FIELD(s.time_slot, 'MORNING', 'AFTERNOON', 'EVENING'), r.queue_number ASC"
+                : " ORDER BY e.created_at DESC, e.id DESC";
+        var records = db.query(ENCOUNTER_SELECT + where + order + " LIMIT ? OFFSET ?",
                 ENCOUNTER, append(params, pageSize, (pageNum - 1L) * pageSize));
-        return new PageResult<>(records.stream().map(EncounterRow::toDto).toList(),
+        return new PageResult<>(records.stream().map(EncounterRow::toQueueItem).toList(),
                 total == null ? 0 : total, pageNum, pageSize);
     }
 

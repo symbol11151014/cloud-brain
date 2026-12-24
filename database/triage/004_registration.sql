@@ -5,12 +5,17 @@ CREATE TABLE triage_registration (
     session_id BIGINT NULL,
     patient_id BIGINT NOT NULL,
     schedule_id BIGINT NOT NULL,
+    -- 候诊列表快照；WAITING 阶段不能通过患者档案 API 读取。
+    patient_name VARCHAR(64) NOT NULL,
+    medical_record_no VARCHAR(64) NOT NULL,
+    queue_number INT NOT NULL,
     status VARCHAR(32) NOT NULL DEFAULT 'BOOKED',
     checked_in_at DATETIME(3) NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     CONSTRAINT uk_triage_registration_session UNIQUE (session_id),
     CONSTRAINT uk_triage_registration_patient_schedule UNIQUE (patient_id, schedule_id),
+    CONSTRAINT uk_triage_registration_schedule_queue UNIQUE (schedule_id, queue_number),
     CONSTRAINT ck_triage_registration_status CHECK (status IN ('BOOKED', 'CHECKED_IN')),
     INDEX idx_triage_registration_patient_time (patient_id, created_at, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

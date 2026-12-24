@@ -100,7 +100,9 @@ public class RegistrationService {
         // reserve 使用 REQUIRED 加入当前事务；后续任一写入失败时由事务回滚扣号。
         quota.reserve(scheduleId);
         try {
-            long registrationId = store.insertRegistration(sessionId, patientId, scheduleId);
+            int queueNumber = store.nextQueueNumber(scheduleId);
+            long registrationId = store.insertRegistration(sessionId, patientId, scheduleId,
+                    patient.name(), patient.medicalRecordNo(), queueNumber);
             long encounterId = store.insertEncounter(
                     registrationId, patientId, schedule.doctorId(), schedule.departmentId());
             store.completeIdempotency(patientId, requestKey, registrationId);

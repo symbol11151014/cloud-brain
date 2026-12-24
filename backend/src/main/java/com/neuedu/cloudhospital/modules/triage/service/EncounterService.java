@@ -8,6 +8,7 @@ import com.neuedu.cloudhospital.shared.api.MedicalRecordQueryApi;
 import com.neuedu.cloudhospital.shared.api.PrescriptionQueryApi;
 import com.neuedu.cloudhospital.shared.dto.CurrentUserDTO;
 import com.neuedu.cloudhospital.shared.dto.EncounterDTO;
+import com.neuedu.cloudhospital.shared.dto.EncounterQueueItemDTO;
 import com.neuedu.cloudhospital.shared.enums.EncounterStatus;
 import com.neuedu.cloudhospital.shared.enums.RegistrationStatus;
 import com.neuedu.cloudhospital.shared.enums.Role;
@@ -153,7 +154,7 @@ public class EncounterService implements EncounterApi {
     }
 
     @Transactional(readOnly = true)
-    public PageResult<EncounterDTO> list(String status, int pageNum, int pageSize) {
+    public PageResult<EncounterQueueItemDTO> list(String status, int pageNum, int pageSize) {
         if (pageNum < 1 || pageSize < 1 || pageSize > 100) {
             throw new Failure(400, 10001, "分页参数无效");
         }

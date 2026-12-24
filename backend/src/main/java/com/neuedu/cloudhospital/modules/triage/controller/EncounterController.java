@@ -4,6 +4,7 @@ import com.neuedu.cloudhospital.common.result.ApiResponse;
 import com.neuedu.cloudhospital.common.result.PageResult;
 import com.neuedu.cloudhospital.modules.triage.service.EncounterService;
 import com.neuedu.cloudhospital.shared.dto.EncounterDTO;
+import com.neuedu.cloudhospital.shared.dto.EncounterQueueItemDTO;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
@@ -33,7 +34,7 @@ public class EncounterController {
     }
 
     @GetMapping
-    public ApiResponse<PageResult<EncounterDTO>> list(
+    public ApiResponse<PageResult<EncounterQueueItemDTO>> list(
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "20") int pageSize) {
