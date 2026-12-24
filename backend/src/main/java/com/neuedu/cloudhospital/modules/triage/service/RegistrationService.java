@@ -64,15 +64,6 @@ public class RegistrationService {
         validateRequestKey(requestKey);
 
         long patientId = user.patientId();
-        var patient = patients.getPatient(patientId);
-        if (patient == null || !patient.patientId().equals(patientId)) {
-            throw new Failure(404, 10004, "患者资料不存在");
-        }
-        if (sessionId != null) {
-            interviews.verifyOwnership(sessionId, patientId);
-            interviews.summary(sessionId);
-        }
-
         String requestHash = hash(scheduleId + ":" + (sessionId == null ? "direct" : sessionId));
         var claim = store.claim(patientId, requestKey, requestHash);
         if (!claim.requestHash().equals(requestHash)) {
@@ -81,6 +72,16 @@ public class RegistrationService {
         if (claim.registrationId() != null) {
             return store.registration(claim.registrationId())
                     .orElseThrow(() -> new Failure(409, 10009, "挂号幂等记录不完整"));
+        }
+
+        // 幂等重放先返回已提交结果，不再依赖患者资料、会话状态或摘要服务的当前状态。
+        var patient = patients.getPatient(patientId);
+        if (patient == null || !patient.patientId().equals(patientId)) {
+            throw new Failure(404, 10004, "患者资料不存在");
+        }
+        if (sessionId != null) {
+            interviews.verifyOwnership(sessionId, patientId);
+            interviews.summary(sessionId);
         }
 
         if (store.registrationExists(patientId, scheduleId)) {
