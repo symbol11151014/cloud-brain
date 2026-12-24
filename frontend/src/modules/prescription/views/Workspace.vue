@@ -23,6 +23,14 @@ const dxList=ref<DiagnosisDTO[]>([]), dxId=ref(''), suggestions=ref<Suggestion[]
 const diagnosis=reactive({diagnosisCode:'',diagnosisName:''})
 const orders=ref<PrescriptionDTO[]>([]), order=ref<PrescriptionDTO>()
 const lines=ref<PrescriptionItemDTO[]>([]), check=ref<Check>(), candidates=ref<Match[]>([])
+const excludedCandidates=ref<Match[]>([])
+function evidenceNodes(path:NonNullable<Match['paths']>[number]){
+  return path.nodes.includes('过敏史') ? [...path.nodes].reverse() : path.nodes
+}
+function recommendationNodes(candidate:Match){
+  const ingredient=candidate.paths?.find(path=>path.risk==='PASS' && path.reason==='成分关系')?.nodes[1]
+  return [dxName.value||'已确认诊断',candidate.drug.name,...(ingredient?[ingredient]:[])]
+}
 const dxKey=(d:Pick<DiagnosisDTO,'diagnosisCode'|'diagnosisName'>)=>
   JSON.stringify([d.diagnosisCode.trim().toUpperCase(),d.diagnosisName.trim()])
 const uniqueDiagnoses=computed(()=>{
@@ -318,13 +326,16 @@ async function symptomRank(code:string,name:string){
   if(!order.value)await rank()
 }
 const ready=computed(()=>!!(dxId.value&&info.chiefComplaint.trim()&&info.presentIllness.trim()))
-watch([info,dxId],()=>{candidates.value=[];decision.value=null;error.value='';check.value=undefined;aiReview.value=undefined},{deep:true})
+watch([info,dxId],()=>{candidates.value=[];excludedCandidates.value=[];decision.value=null;error.value='';check.value=undefined;aiReview.value=undefined},{deep:true})
 async function rank(){
   if(dirty.value&&!windowConfirm())return
   phase.value='推荐中…'
   candidates.value=[]
+  excludedCandidates.value=[]
   try{
-    candidates.value=await rx.rank({clinical:{...info},diagnosisId:dxId.value})
+    const result=await rx.rank({clinical:{...info},diagnosisId:dxId.value})
+    candidates.value=result.recommendations
+    excludedCandidates.value=result.excluded
     selectedDrugs.value=candidates.value.map(candidate=>candidate.drug.drugId)
   }
   finally{phase.value=''}
@@ -478,8 +489,25 @@ function save(){
           <div v-for="(c,i) in candidates" :key="c.drug.drugId" class="hint">
             <div class="drug-pick"><label><input type="checkbox" v-model="selectedDrugs" :value="c.drug.drugId">{{i+1}}　{{c.drug.name}}</label>
             <button @click="rejectDrug(c.drug.drugId)">驳回</button></div><div>{{c.reason}}</div>
+            <details v-if="c.paths?.some(p=>p.risk==='PASS' && p.reason!=='成分关系')" class="evidence-details">
+              <summary>查看检索依据</summary>
+              <div class="evidence-path">
+                <div class="evidence-nodes"><template v-for="(node,n) in recommendationNodes(c)" :key="n"><span v-if="n" class="evidence-arrow">→</span><span class="evidence-node">{{node}}</span></template></div>
+                <details><summary>查看资料来源</summary><div v-for="(path,index) in c.paths.filter(p=>p.risk==='PASS')" :key="index"><small>{{path.reason}} <span v-if="path.source">（{{path.source}}）</span></small></div></details>
+              </div>
+            </details>
           </div>
           <p v-if="candidates.length" class="pick-note">{{selectedDrugs.length?'建议用药清单 · 已选 '+selectedDrugs.length+' 种':'建议用药清单 · 请至少选择一种药品'}}</p>
+          <details v-if="excludedCandidates.length" class="hint">
+            <summary>查看与过敏史有关的候选药品</summary>
+            <div v-for="candidate in excludedCandidates" :key="candidate.drug.drugId">
+              <b>{{candidate.drug.name}}</b>
+              <div v-for="(path,index) in candidate.paths" :key="index" class="evidence-path">
+                <div class="evidence-nodes"><template v-for="(node,n) in evidenceNodes(path)" :key="n"><span v-if="n" class="evidence-arrow">→</span><span class="evidence-node risk">{{node}}</span></template></div>
+                <small>{{path.reason}} <span v-if="path.source">（{{path.source}}）</span></small>
+              </div>
+            </div>
+          </details>
           <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<template v-if="decision.reviewPoints"><br><b>注意事项　</b>{{decision.reviewPoints}}</template></div>
           <div v-if="!order&&!candidates.length" class="sheet">
             <table><thead><tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th></tr></thead></table>

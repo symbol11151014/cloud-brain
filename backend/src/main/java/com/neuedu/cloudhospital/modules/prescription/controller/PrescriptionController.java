@@ -77,6 +77,11 @@ public class PrescriptionController {
         return ok(assistant.rank(body));
     }
 
+    @PostMapping("/ai-recommendations/evidence")
+    ApiResponse<?> rankWithEvidence(@Valid @RequestBody RxAssistant.CaseInput body) {
+        return ok(assistant.rankWithEvidence(body));
+    }
+
     record Manual(@Positive long encounterId,@Positive long diagnosisId,@NotEmpty List<@Positive Long> drugIds) {}
     @PostMapping("/manual-drafts")
     ApiResponse<?> manual(@Valid @RequestBody Manual body,@RequestHeader("Idempotency-Key") @NotBlank String key) {

@@ -200,3 +200,10 @@ body:has(.rx48){margin:0}
 .rx48 .dx-pick input[type=checkbox],.rx48 .drug-pick input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#1165e5}
 .rx48 .pick-note{color:#556d85;font-size:13px;margin:6px 0}
 .rx48 .tools{flex-wrap:wrap}
+.rx48 .evidence-path{margin:8px 0;color:#546d8a}
+.rx48 .evidence-nodes{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:4px}
+.rx48 .evidence-node{padding:3px 8px;border:1px solid #c3d6ec;border-radius:6px;background:#f4f8ff;color:#164674}
+.rx48 .evidence-node.risk{border-color:#f1c681;background:#fff7e8;color:#8b4a0d}
+.rx48 .evidence-arrow{color:#7792b0}
+.rx48 .evidence-details>summary{display:inline-block;margin-top:8px;padding:4px 10px;border:1px solid #b7d3f6;border-radius:6px;color:#1262cc;background:#fff;cursor:pointer;font-weight:600}
+.rx48 .evidence-details .evidence-path summary{color:#326ba9;cursor:pointer;font-size:12px}

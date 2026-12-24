@@ -28,6 +28,8 @@ public class RxAssistant {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(RxAssistant.class);
     public record Suggestion(String diagnosisCode,@NotBlank String diagnosisName,@NotBlank String reason) {}
     public record Match(DrugDTO drug,String reason) {}
+    public record Recommendation(DrugDTO drug,String reason,List<com.neuedu.cloudhospital.modules.prescription.vo.ReviewEvidence.Path> paths) {}
+    public record RecommendationResult(List<Recommendation> recommendations,List<Recommendation> excluded) {}
     private final RxAccess access;
     private final RxQueries queries;
     private final SafetyReview review;
@@ -232,8 +234,10 @@ public class RxAssistant {
         facts.remove("encounterId");
         var history=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(profile);
         history.remove("patientId");
+        var evidence=drugs.stream().map(drug->new EvidenceCandidate(drug.drug(),drug.ingredient(),drug.ingredients(),
+                drug.paths().stream().filter(path->path.risk()!=DrugRisk.UNKNOWN).toList())).toList();
         return java.util.Map.of("clinical",facts,"history",history,"diagnosis",dx.diagnosisName(),
-                "code",dx.diagnosisCode(),"alternatives",drugs);
+                "code",dx.diagnosisCode(),"alternatives",evidence);
     }
 
     private List<DrugDTO> searchDirectory(String keyword) {
@@ -261,7 +265,7 @@ public class RxAssistant {
         return results.values().stream().limit(50).toList();
     }
 
-    public List<Match> rank(CaseInput input) {
+    public List<Recommendation> rank(CaseInput input) {
         var facts=context(input,List.of());
         var plan=input.plan();
         var dx=workflow.diagnosis(plan.encounterId(),plan.diagnosisId());
@@ -286,12 +290,13 @@ public class RxAssistant {
         for(int i=0;i<choices.size();i++)for(int j=i+1;j<choices.size();j++){
             var a=choices.get(i).drug(); var b=choices.get(j).drug();
             var result=workflow.check(new Check(plan.encounterId(),plan.diagnosisId(),List.of(pending(a),pending(b))));
-            pairs.add(Map.of("drugIds",List.of(a.drugId(),b.drugId()),"risk",result.risk(),"findings",result.findings()));
+            if(result.risk()==DrugRisk.BLOCK || result.risk()==DrugRisk.WARNING)
+                pairs.add(Map.of("drugIds",List.of(a.drugId(),b.drugId()),"risk",result.risk(),"findings",result.findings()));
         }
         var ranks=generate("按确诊、主诉、病史和证据原文，提出针对本次病情拟共同使用的完整建议用药清单，不是互相替代的备选列表。可选一种、多种或无需用药。"
                 +"每种药必须有明确作用，避免治疗目的重复、同成分重复和已知相互作用；不需要用药时返回空数组。"
-                +"候选 paths 包含已知风险和资料缺失；不得推荐存在已知禁忌或过敏拦截的药品，不得把资料不足当成安全的证据。"
-                +"pairs 是两两组合的现有规则检查结果。避免已发现冲突的组合；UNKNOWN 表示资料不足，不代表安全或存在冲突。"
+                +"候选 paths 含已有的适应证、成分和风险关系；不得推荐存在已知禁忌或过敏拦截的药品。"
+                +"pairs 是已发现的组合风险。对整个推荐清单综合判断，避免同一治疗目的的替代药同时列入；理由须与实际推荐一致，禁止把不纳入的药放进清单。"
                 +"区分直接适应证、伴随症状或联合使用场景；有前提或否定的原文不得当作直接适应证。"
                 +"每项仅含 drugId 数字和 reason 中文短句，说明用途及局限。不输出剂量，不推断未查明的安全性。"
                 +"无适合项返回空数组。",
@@ -302,9 +307,19 @@ public class RxAssistant {
             var match=choices.stream().filter(d->d.drug().drugId()==r.drugId()).findFirst()
                 .orElseThrow(()->new RxFailure(502,"模型返回目录外药品"));
             require(match.paths().stream().noneMatch(p->p.risk()==DrugRisk.BLOCK),422,"推荐中包含已发现明确风险的药品，请调整后重试");
-            return new Match(match.drug(),r.reason());
+            return new Recommendation(match.drug(),r.reason(),match.paths());
         }).toList();
         return matches;
+    }
+
+    public RecommendationResult rankWithEvidence(CaseInput input) {
+        var matches=rank(input);
+        var excluded=retrieve(input.plan(),false,true).stream().filter(candidate->candidate.paths().stream()
+                .anyMatch(path->path.risk()==DrugRisk.BLOCK && path.nodes().contains("过敏史")))
+                .map(candidate->new Recommendation(candidate.drug(),"与过敏记录有关",candidate.paths().stream()
+                        .filter(path->path.risk()==DrugRisk.BLOCK && path.nodes().contains("过敏史")).toList()))
+                .toList();
+        return new RecommendationResult(matches,excluded);
     }
 
     public DraftReview compose(CaseInput input,String key) {
