@@ -16,16 +16,24 @@ import com.neuedu.cloudhospital.security.JwtTokenService;
 import com.neuedu.cloudhospital.shared.dto.CurrentUserDTO;
 import com.neuedu.cloudhospital.shared.enums.Role;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 /**
  * 统一登录。账号、角色、关联编号全部来自数据库；令牌只携带服务端判定的结果。
+ *
+ * <p>日志约定：成功记一条 info（账号、角色、两个关联编号），失败按原因记 warn
+ * （账号不存在 / 口令错误或被停用 / 缺少档案无法判定角色）。任何分支都不记录口令、
+ * 口令摘要与令牌原文，避免日志成为凭据泄漏渠道。
  */
 @Service
 @Profile({"mysql", "test"})
 public class AuthServiceImpl implements AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthServiceImpl.class);
 
     /** 账号不存在时也执行一次摘要比对，避免通过响应时间判断账号是否存在。 */
     private static final String DUMMY_HASH = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
@@ -53,13 +61,22 @@ public class AuthServiceImpl implements AuthService {
         SysUser user = userMapper.selectOne(Wrappers.<SysUser>lambdaQuery().eq(SysUser::getUsername, username));
         if (user == null) {
             passwordEncoder.matches(request.password(), DUMMY_HASH);
+            log.warn("登录失败：账号不存在 username={}", username);
             throw new BizException(ErrorCode.LOGIN_FAILED);
         }
-        if (!user.isEnabled() || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+        if (!user.isEnabled()) {
+            log.warn("登录失败：账号已停用 userId={} username={}", user.getId(), username);
+            throw new BizException(ErrorCode.LOGIN_FAILED);
+        }
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            log.warn("登录失败：口令错误 userId={} username={}", user.getId(), username);
             throw new BizException(ErrorCode.LOGIN_FAILED);
         }
         CurrentUserDTO current = resolveRole(user.getId());
-        return new LoginResult(tokenService.issue(current), (int) tokenService.ttlSeconds(), current);
+        LoginResult result = new LoginResult(tokenService.issue(current), (int) tokenService.ttlSeconds(), current);
+        log.info("登录成功 userId={} username={} role={} patientId={} doctorId={}",
+                current.userId(), username, current.role(), current.patientId(), current.doctorId());
+        return result;
     }
 
     @Override
@@ -93,6 +110,7 @@ public class AuthServiceImpl implements AuthService {
                 return new CurrentUserDTO(userId, Role.DOCTOR, null, doctorId);
             }
         }
+        log.warn("登录失败：账号缺少患者或医生档案，无法判定角色 userId={} roles={}", userId, codes);
         throw BizException.unprocessable("账号缺少患者或医生资料，无法登录");
     }
 }

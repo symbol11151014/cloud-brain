@@ -16,7 +16,11 @@ MySQL 8.4 LTS，库名 `cloud_hospital`，InnoDB / utf8mb4 / `utf8mb4_0900_ai_ci
 | 5 | `005_create_base_patient.sql` | 患者档案 | `GET /patients/{id}` |
 | 6 | `006_create_base_doctor.sql` | 医生 | `GET /doctors`、`GET /doctors/{id}` |
 | 7 | `007_create_base_schedule.sql` | 排班与号源 | `GET /schedules` |
-| 8 | `008_seed_base_demo.sql` | 虚构演示数据 | 三组联调 |
+| 8 | `008_seed_base_demo.sql` | 虚构演示数据（**可重复执行**） | 三组联调 |
+| 9 | `900_verify_common.sql` | 只读自检，12 项全 PASS 才算初始化完成 | 验收 |
+
+编号约定：`001–008` 为建表与种子，`900` 起为只读工具脚本；`rollback/` 不参与顺序执行。
+后续新增脚本从 `009` 起递增（与组长约定一致），`triage` 的 001–003、004+ 归其他组，不在本目录。
 
 示例：
 
@@ -24,7 +28,17 @@ MySQL 8.4 LTS，库名 `cloud_hospital`，InnoDB / utf8mb4 / `utf8mb4_0900_ai_ci
 mysql -h 127.0.0.1 -u root -p -e "CREATE DATABASE IF NOT EXISTS cloud_hospital DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
 mysql -h 127.0.0.1 -u root -p cloud_hospital < database/common/001_create_sys_user.sql
 # ... 依次执行到 008
+mysql -h 127.0.0.1 -u root -p --table cloud_hospital < database/common/900_verify_common.sql
 ```
+
+### 重复执行与复位
+
+- `008` 用 `INSERT ... ON DUPLICATE KEY UPDATE`（MySQL 8.0.19+）写成幂等脚本：编号固定，
+  重跑不会因主键冲突失败，也不会打断其它组引用 `101 / 201 / 401` 等编号的外键。
+- 重跑会把演示排班日期刷成“相对今天 +1 / +2 天”，并把剩余号源复位成
+  6 / 0（满号）/ 1（最后一号）/ 8。**联调中已验证过号源扣减的库，重跑会清掉这些痕迹**，
+  要保留验证结果时不要重跑。
+- 建表脚本刻意保持严格 DDL（不加 `IF NOT EXISTS`）：结构漂移要立刻报错，而不是被静默跳过。
 
 ## 演示数据
 
@@ -57,3 +71,13 @@ mysql -h 127.0.0.1 -u root -p cloud_hospital < database/common/rollback/999_drop
 - 不建 `triage_*`、`base_encounter`、`rx_*`、`emr_*` 表：分别由本组导诊/挂号就诊负责人与二、三组维护。
 - 不在脚本里写入真实患者信息、真实手机号、生产口令。
 - 不修改已合并脚本；字段变更走新增 `00x_alter_*.sql` 并与三组负责人评审。
+
+## 初始化失败排查
+
+| 报错 | 位置 | 含义与处理 |
+|---|---|---|
+| `ERROR 1049 Unknown database` | 任意脚本 | 没先建库，先执行上面的 `CREATE DATABASE` |
+| `ERROR 1452 Cannot add or update a child row` | `005/006/007/008` | 被引用的父表数据缺失，通常是跳过了 `001–004` 或顺序反了 |
+| `ERROR 1062 Duplicate entry` | 早期版本的 `008` | 已改为幂等脚本；若仍报错说明执行的是旧文件，确认文件已更新 |
+| `ERROR 3819 Check constraint ... is violated` | `007` 或号源更新 | `remaining_quota` 越出 `0..quota`，说明有人绕过 `ScheduleQuotaService` 直接改表 |
+| `ERROR 1064` 出现在 `008` 的 `AS new` | `008` | MySQL 低于 8.0.19，不支持行别名写法，需升级或改用 `VALUES(col)` 旧写法 |
