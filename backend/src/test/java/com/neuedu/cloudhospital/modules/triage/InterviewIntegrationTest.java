@@ -1,0 +1,105 @@
+package com.neuedu.cloudhospital.modules.triage;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.neuedu.cloudhospital.shared.dto.CurrentUserDTO;
+import com.neuedu.cloudhospital.shared.enums.Role;
+import java.util.List;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:interview;MODE=MySQL;DB_CLOSE_DELAY=-1",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.datasource.username=sa", "spring.datasource.password=",
+        "spring.sql.init.mode=always",
+        "spring.sql.init.schema-locations=file:../database/triage/001_create_triage_session.sql," +
+        "file:../database/triage/002_create_triage_message.sql,file:../database/triage/003_create_triage_summary.sql"
+})
+@ActiveProfiles("mysql")
+@AutoConfigureMockMvc(addFilters = false)
+class InterviewIntegrationTest {
+    private static final String ROOT = "/api/v1/triage/sessions";
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+
+    void login(long id) {
+        var user = new CurrentUserDTO(id, Role.PATIENT, id, null);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(user, null, List.of()));
+    }
+
+    @AfterEach
+    void logout() {
+        SecurityContextHolder.clearContext();
+    }
+
+    String create() throws Exception {
+        login(101);
+        var result = mvc.perform(post(ROOT)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.patientId").value("101")).andReturn();
+        return ROOT + "/" + json.readTree(result.getResponse().getContentAsByteArray()).at("/data/sessionId").asText();
+    }
+
+    @Test
+    void conversation() throws Exception {
+        var path = create();
+        String messages = path + "/messages";
+        mvc.perform(post(messages).contentType("application/json").content("{\"content\":\"我咳嗽三天了\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.sender").value("ASSISTANT"));
+        mvc.perform(get(path + "/summary")).andExpect(status().isUnprocessableEntity());
+        mvc.perform(post(messages).contentType("application/json").content("{\"content\":\"鼻塞\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get(messages + "?pageNum=2&pageSize=2")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(4))
+                .andExpect(jsonPath("$.data.records[0].content").value("鼻塞"));
+        mvc.perform(get(path + "/summary")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.duration").value("三天"))
+                .andExpect(jsonPath("$.data.symptoms[1]").value("鼻塞"));
+        mvc.perform(post(messages).contentType("application/json").content("{\"content\":\"再次发送\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(get(create() + "/messages")).andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test
+    void isolation() throws Exception {
+        mvc.perform(post(ROOT)).andExpect(status().isUnauthorized());
+        String path = create();
+        login(102);
+        mvc.perform(get(path + "/summary")).andExpect(status().isForbidden());
+        mvc.perform(get(path + "/messages")).andExpect(status().isForbidden());
+        mvc.perform(post(path + "/messages").contentType("application/json").content("{\"content\":\"测试\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void failedReplyRollsBackPatientMessage() throws Exception {
+        String path = create() + "/messages";
+        db.execute("ALTER TABLE triage_message ADD CONSTRAINT reject_reply CHECK (sender <> 'ASSISTANT') NOCHECK");
+        try {
+            var failure = Assertions.assertThrows(jakarta.servlet.ServletException.class, () ->
+                    mvc.perform(post(path).contentType("application/json").content("{\"content\":\"鼻塞\"}")));
+            Assertions.assertInstanceOf(org.springframework.dao.DataIntegrityViolationException.class, failure.getCause());
+        } finally {
+            db.execute("ALTER TABLE triage_message DROP CONSTRAINT reject_reply");
+        }
+        mvc.perform(get(path)).andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test
+    void invalidInput() throws Exception {
+        String path = create() + "/messages";
+        mvc.perform(post(path).contentType("application/json").content("{\"content\":\" \"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path + "?pageSize=101")).andExpect(status().isBadRequest());
+        mvc.perform(get(path)).andExpect(jsonPath("$.data.total").value(0));
+    }
+}
