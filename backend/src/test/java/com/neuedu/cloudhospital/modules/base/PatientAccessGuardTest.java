@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 /**
- * 接诊关系判定必须是 fail-closed：拿不到确定的“进行中关联”就拒绝。
+ * 接诊关系判定必须是 fail-closed，且只有 IN_PROGRESS（接诊中）才放行。
  * 这组用例守住的是越权风险，改动 guard 时先跑它们。
  */
 class PatientAccessGuardTest {
@@ -26,23 +26,31 @@ class PatientAccessGuardTest {
     }
 
     @Test
-    void activeEncounterAllowsDoctorToRead() {
-        when(relationMapper.countActiveRelation(201L, 101L)).thenReturn(1);
+    void inProgressEncounterAllowsDoctorToRead() {
+        when(relationMapper.countInProgressRelation(201L, 101L)).thenReturn(1);
 
         assertThat(guard.doctorHasRelation(201L, 101L)).isTrue();
     }
 
     @Test
+    void waitingEncounterOnlyIsDenied() {
+        // 候诊阶段（WAITING）不在状态白名单内，SQL 命中 0 行：候诊信息走挂号模块的队列接口
+        when(relationMapper.countInProgressRelation(201L, 101L)).thenReturn(0);
+
+        assertThat(guard.doctorHasRelation(201L, 101L)).isFalse();
+    }
+
+    @Test
     void completedEncounterOnlyIsDenied() {
         // 只有历史已完结的就诊，SQL 里的状态白名单不会命中，count 为 0
-        when(relationMapper.countActiveRelation(202L, 101L)).thenReturn(0);
+        when(relationMapper.countInProgressRelation(202L, 101L)).thenReturn(0);
 
         assertThat(guard.doctorHasRelation(202L, 101L)).isFalse();
     }
 
     @Test
     void missingEncounterTableDeniesInsteadOfAllowing() {
-        when(relationMapper.countActiveRelation(201L, 101L)).thenThrow(
+        when(relationMapper.countInProgressRelation(201L, 101L)).thenThrow(
                 new DataAccessResourceFailureException("Table 'cloud_hospital.base_encounter' doesn't exist"));
 
         assertThat(guard.doctorHasRelation(201L, 101L)).isFalse();
@@ -50,7 +58,7 @@ class PatientAccessGuardTest {
 
     @Test
     void schemaMismatchAlsoDeniesAndDoesNotBecomeBackdoor() {
-        when(relationMapper.countActiveRelation(201L, 101L)).thenThrow(
+        when(relationMapper.countInProgressRelation(201L, 101L)).thenThrow(
                 new DataAccessResourceFailureException("Unknown column 'doctor_id' in 'where clause'"));
 
         assertThat(guard.doctorHasRelation(201L, 101L)).isFalse();

@@ -13,12 +13,13 @@ import com.neuedu.cloudhospital.shared.dto.PatientDTO;
  */
 public interface PatientService {
 
-    /** HTTP 层使用：本人或存在进行中接诊关系的医生，其余 403。 */
+    /** HTTP 层使用：本人或处于 IN_PROGRESS 接诊关系的医生，其余 403；无上下文 401。 */
     PatientDTO detail(Long patientId, CurrentUserDTO caller);
 
     /**
      * 模块内部（处方 / 病历 / AI 任务）使用，不得由 Controller 暴露。
-     * 有认证上下文时与 {@link #detail} 同规则；无上下文视为系统调用，只校验患者存在。
+     * 只放宽调用位置、不放宽身份：必须有认证上下文，且与 {@link #detail} 同规则；
+     * 无上下文直接 401，不提供系统级旁路。
      */
     PatientDTO getForInternal(Long patientId);
 

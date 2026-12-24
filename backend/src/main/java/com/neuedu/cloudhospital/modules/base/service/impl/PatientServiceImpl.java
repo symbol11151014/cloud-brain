@@ -60,21 +60,18 @@ public class PatientServiceImpl implements PatientService {
     /**
      * 模块内部（处方 / 病历 / AI 任务）读取患者资料的可信通道，<b>不得由任何 Controller 暴露</b>。
      *
-     * <p>两类调用方的安全边界不同，因此这里按上下文分流：
+     * <p>这条通道只放宽“调用位置”（同进程、不经过 HTTP 层），<b>不放宽身份</b>：
      * <ul>
-     *   <li>有认证上下文（HTTP 请求经 Service 直连过来）：与对外接口完全同规则，越权照样 403；</li>
-     *   <li>无认证上下文（定时任务、AI 异步执行）：调用链上没有终端用户，由调用方模块
-     *       用自己的业务主键（如 encounterId）保证归属，此处只做存在性检查。</li>
+     *   <li>必须在受信认证上下文内调用，判定规则与对外接口完全一致——患者只能读本人，
+     *       医生必须存在 IN_PROGRESS 的接诊关系，越权照样 403；</li>
+     *   <li>没有认证上下文（定时任务、AI 异步线程等）<b>直接 401 拒绝</b>，不做任何放行。</li>
      * </ul>
-     * 换句话说，这条通道放宽的是“谁来调用”，没有放宽“查谁”——患者不存在仍然是 404。
+     * 需要“以系统身份读患者”的场景不在这里开口子：调用方模块应使用自己的业务主键
+     * （如 encounterId）在自己模块内校验归属，再取所需的最小字段。
      */
     @Override
     public PatientDTO getForInternal(Long patientId) {
-        CurrentUserDTO caller = CurrentUsers.currentOrNull();
-        if (caller == null) {
-            return BaseConverter.toPatient(requirePatient(patientId));
-        }
-        return detail(patientId, caller);
+        return detail(patientId, CurrentUsers.current());
     }
 
     @Override

@@ -12,8 +12,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>关联关系存放在 base_encounter，由挂号 / 就诊负责人创建：挂号成功即产生
  * {@code WAITING}，开始接诊转 {@code IN_PROGRESS}，完成就诊转 {@code COMPLETED}。
- * 只有处于 WAITING / IN_PROGRESS 的关联才允许医生读取患者档案；
- * 已完结的历史就诊不再授予访问权，避免“曾经接诊过一个患者就永久可读”。
+ * <b>只有 IN_PROGRESS（接诊中）才允许医生读取完整患者档案</b>；
+ * 候诊阶段（WAITING）走挂号 / 就诊模块的候诊队列，按最小字段集返回必要信息，
+ * 本站不再开档案接口；已完结的历史就诊不授予访问权，避免“曾经接诊过一个患者就永久可读”。
  *
  * <p><b>无法校验时一律拒绝</b>（fail-closed）：表不存在、查询异常都返回 false，
  * 由上层抛 403。联调期医生端会因此拿不到档案，这是刻意选择——先保证不越权，
@@ -35,14 +36,14 @@ public class PatientAccessGuard {
     }
 
     /**
-     * @return 仅当存在进行中的就诊关联时返回 true；其余情况（含无法校验）一律 false
+     * @return 仅当存在 IN_PROGRESS（接诊中）的就诊关联时返回 true；其余情况（含无法校验）一律 false
      */
     public boolean doctorHasRelation(Long doctorId, Long patientId) {
         if (doctorId == null || patientId == null) {
             return false;
         }
         try {
-            return relationMapper.countActiveRelation(doctorId, patientId) > 0;
+            return relationMapper.countInProgressRelation(doctorId, patientId) > 0;
         } catch (DataAccessException ex) {
             if (!isMissingTable(ex)) {
                 // 字段名不符等结构性错误同样按拒绝处理，不让错误 schema 变成越权后门

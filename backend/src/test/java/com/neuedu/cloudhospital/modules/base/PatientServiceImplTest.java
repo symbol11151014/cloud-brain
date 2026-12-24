@@ -161,21 +161,35 @@ class PatientServiceImplTest {
     }
 
     @Test
-    void internalReadWithoutCallerSkipsAuthorizationButKeepsNotFound() {
+    void internalReadWithoutCallerIsRejected() {
+        // 内部通道只放宽调用位置、不放宽身份：没有认证上下文一律 401，不留系统级旁路
         SecurityContextHolder.clearContext();
 
-        assertThat(service.getForInternal(101L).patientId()).isEqualTo(101L);
-        when(patientMapper.selectById(999L)).thenReturn(null);
-        assertThatThrownBy(() -> service.getForInternal(999L))
+        assertThatThrownBy(() -> service.getForInternal(101L))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())
-                .isEqualTo(ErrorCode.NOT_FOUND);
+                .isEqualTo(ErrorCode.UNAUTHORIZED);
     }
 
     @Test
     void internalReadWithCallerStillAppliesSameAuthorization() {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal(Role.PATIENT, 102L, null), null, List.of()));
+        try {
+            assertThatThrownBy(() -> service.getForInternal(101L))
+                    .isInstanceOf(BizException.class)
+                    .extracting(ex -> ((BizException) ex).errorCode())
+                    .isEqualTo(ErrorCode.FORBIDDEN);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void internalReadByDoctorWithoutInProgressEncounterIsForbidden() {
+        when(accessGuard.doctorHasRelation(202L, 101L)).thenReturn(false);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal(Role.DOCTOR, null, 202L), null, List.of()));
         try {
             assertThatThrownBy(() -> service.getForInternal(101L))
                     .isInstanceOf(BizException.class)
