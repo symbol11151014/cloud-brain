@@ -13,6 +13,7 @@ import type {
   RegistrationDTO,
   SessionResult,
   TriageSummaryDTO,
+  VisitSlot,
 } from '../types/triage'
 
 /**
@@ -72,7 +73,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'respiratory',
     name: '咳嗽/发热',
-    keywords: ['咳嗽', '咳痰', '咽痛', '嗓子', '喉咙', '发烧', '发热', '鼻塞', '流涕', '气短'],
+    keywords: ['咳嗽', '咳痰', '有痰', '干咳', '咽痛', '嗓子疼', '喉咙痛', '喉咙痒', '声音嘶哑', '发烧', '发热', '低烧', '高烧', '鼻塞', '流鼻涕', '打喷嚏', '气短', '哮喘', '喘不上气', '呼吸困难', '支气管炎', '肺炎'],
     departmentId: '302',
     departmentName: '呼吸内科',
     departmentCode: 'RESP',
@@ -86,7 +87,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'cardiac',
     name: '胸闷/胸痛/心悸',
-    keywords: ['胸闷', '胸痛', '心悸', '心慌', '心跳快', '心跳不齐', '胸口疼'],
+    keywords: ['胸闷', '胸痛', '胸口疼', '心悸', '心慌', '心跳快', '心跳慢', '心跳不齐', '心律不齐', '早搏', '心绞痛', '心前区疼', '血压高', '高血压', '血压低'],
     departmentId: '305',
     departmentName: '心血管内科',
     departmentCode: 'CARD',
@@ -100,7 +101,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'digestive',
     name: '胃肠不适',
-    keywords: ['胃痛', '胃疼', '腹痛', '肚子痛', '恶心', '呕吐', '腹泻', '拉肚子', '便秘', '胃胀'],
+    keywords: ['胃痛', '胃疼', '胃胀', '胃酸', '反酸', '烧心', '嗳气', '打嗝', '腹痛', '肚子痛', '腹胀', '胀气', '恶心', '呕吐', '想吐', '腹泻', '拉肚子', '便秘', '大便不成形', '便血', '黑便', '呕血', '食欲不振', '消化不良', '痔疮'],
     departmentId: '303',
     departmentName: '消化内科',
     departmentCode: 'DIG',
@@ -116,7 +117,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'neurology',
     name: '头痛/头晕/睡眠',
-    keywords: ['头痛', '头疼', '头晕', '眩晕', '失眠', '睡不着', '多梦', '睡眠差'],
+    keywords: ['头痛', '头疼', '偏头痛', '头晕', '头昏', '眩晕', '天旋地转', '失眠', '睡不着', '多梦', '睡眠差', '嗜睡', '记忆力减退', '手麻', '脚麻', '手脚发麻', '面部发麻', '面瘫', '口齿不清', '说话不清', '走路不稳', '意识模糊'],
     departmentId: '304',
     departmentName: '神经内科',
     departmentCode: 'NEU',
@@ -131,7 +132,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'orthopedics',
     name: '外伤/关节/腰背痛',
-    keywords: ['外伤', '摔倒', '扭伤', '关节痛', '关节疼', '腰痛', '腰疼', '背痛', '骨折', '肿胀'],
+    keywords: ['外伤', '摔倒', '摔伤', '扭伤', '崴脚', '关节痛', '关节疼', '关节肿胀', '腰痛', '腰疼', '背痛', '脖子疼', '颈椎疼', '颈椎病', '肩膀疼', '落枕', '膝盖疼', '腿疼', '胳膊疼', '手腕疼', '脚踝疼', '骨折', '骨质疏松', '腰椎间盘突出', '坐骨神经痛', '肿胀'],
     departmentId: '306',
     departmentName: '骨科',
     departmentCode: 'ORTH',
@@ -145,7 +146,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'skin',
     name: '皮肤不适',
-    keywords: ['皮疹', '红疹', '瘙痒', '痒', '皮肤红', '水疱', '荨麻疹', '脱皮'],
+    keywords: ['皮疹', '红疹', '起疹子', '瘙痒', '痒', '皮肤红', '水疱', '荨麻疹', '湿疹', '皮炎', '脱皮', '脱发', '掉头发', '皮肤干燥', '痘痘', '粉刺', '脚气', '灰指甲', '皮肤过敏'],
     departmentId: '307',
     departmentName: '皮肤科',
     departmentCode: 'DERM',
@@ -159,7 +160,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'ent_eye_dental',
     name: '五官不适',
-    keywords: ['牙痛', '牙疼', '眼红', '结膜炎', '眼痛', '耳痛', '耳鸣', '咽痛', '喉咙痛'],
+    keywords: ['牙痛', '牙疼', '牙龈出血', '牙龈肿痛', '智齿', '口腔溃疡', '眼红', '眼痛', '眼睛疼', '眼干', '眼痒', '视力下降', '看东西模糊', '结膜炎', '流泪', '耳痛', '耳朵疼', '耳鸣', '听力下降', '中耳炎', '流鼻血', '鼻出血', '鼻炎', '鼻窦炎', '嗅觉失灵', '扁桃体发炎', '吞咽困难'],
     departmentId: '308',
     departmentName: '五官科',
     departmentCode: 'ENT',
@@ -174,7 +175,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'gynecology',
     name: '妇科不适',
-    keywords: ['月经', '经期', '痛经', '阴道出血', '白带', '下腹坠痛', '妇科'],
+    keywords: ['月经', '例假', '大姨妈', '经期', '痛经', '月经不调', '闭经', '阴道出血', '异常出血', '白带异常', '白带', '下腹坠痛', '妇科', '怀孕', '更年期', '乳房胀痛', '乳房肿块', '乳腺'],
     departmentId: '309',
     departmentName: '妇科',
     departmentCode: 'GYN',
@@ -188,7 +189,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'pediatrics',
     name: '儿童不适',
-    keywords: ['孩子', '宝宝', '小朋友', '儿童', '小孩'],
+    keywords: ['孩子', '宝宝', '小朋友', '儿童', '小孩', '婴儿', '幼儿'],
     departmentId: '310',
     departmentName: '儿科',
     departmentCode: 'PED',
@@ -203,7 +204,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'urinary',
     name: '泌尿不适',
-    keywords: ['尿频', '尿急', '尿痛', '血尿', '排尿困难', '腰侧痛'],
+    keywords: ['尿频', '尿急', '尿痛', '尿不尽', '血尿', '尿血', '排尿困难', '尿失禁', '尿液浑浊', '尿泡沫', '蛋白尿', '尿量减少', '腰侧痛', '前列腺', '睾丸疼'],
     departmentId: '311',
     departmentName: '泌尿外科',
     departmentCode: 'URO',
@@ -217,7 +218,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'mental_health',
     name: '情绪与睡眠困扰',
-    keywords: ['焦虑', '抑郁', '心情低落', '情绪低落', '紧张', '压力大', '不想活', '自伤'],
+    keywords: ['焦虑', '抑郁', '心情低落', '情绪低落', '紧张', '压力大', '心烦', '焦躁', '精神崩溃', '厌学', '强迫', '恐惧', '惊恐发作', '幻听', '幻觉', '神经衰弱', '不想活', '自伤', '自杀'],
     departmentId: '312',
     departmentName: '心理门诊',
     departmentCode: 'PSY',
@@ -231,7 +232,7 @@ const CATEGORIES: SymptomCategory[] = [
   {
     id: 'toxic_injury',
     name: '中毒或意外伤害',
-    keywords: ['误服', '中毒', '吞下', '吸入毒气', '农药', '煤气', '烧伤', '烫伤', '割伤', '大出血'],
+    keywords: ['误服', '中毒', '吞下', '吸入毒气', '农药', '煤气', '烧伤', '烫伤', '割伤', '大出血', '晕倒', '昏迷', '意识不清', '休克', '溺水', '触电', '车祸', '咯血', '吐血', '高烧不退', '剧烈腹痛'],
     departmentId: '313',
     departmentName: '急诊科',
     departmentCode: 'ER',
@@ -240,6 +241,48 @@ const CATEGORIES: SymptomCategory[] = [
       { kind: 'location', text: '请先确保自己处于安全位置。具体发生了什么、涉及什么物品？' },
       { kind: 'duration', text: '大约什么时候发生的？目前是否仍在接触相关物品？' },
       { kind: 'history', text: '是否已经联系急救或身边的人？请不要等待线上回复再寻求急救。' },
+    ],
+  },
+  {
+    id: 'endocrine',
+    name: '内分泌不适',
+    keywords: ['血糖高', '糖尿病', '血糖低', '低血糖', '甲状腺', '甲亢', '甲减', '甲状腺结节', '多饮多尿', '吃得多还瘦', '体重骤降', '怕热多汗', '手抖', '脖子粗'],
+    departmentId: '314',
+    departmentName: '内分泌科',
+    departmentCode: 'ENDO',
+    departmentDescription: '血糖、甲状腺及代谢相关症状评估',
+    questions: [
+      { kind: 'quality', text: '这些变化持续多久了？最近食量、饮水量和体重有明显变化吗？' },
+      { kind: 'associated', text: '有没有心慌、手抖、怕热多汗？还是相反特别怕冷、总是没精神？', negativeKeys: ['心慌', '手抖', '怕热多汗'] },
+      { kind: 'history', text: '以前查过血糖或甲状腺功能吗？家里有人有糖尿病、甲状腺疾病吗？' },
+    ],
+  },
+  {
+    id: 'nephrology',
+    name: '肾脏不适',
+    keywords: ['水肿', '浮肿', '眼睑浮肿', '腿肿', '肾炎', '肌酐高', '肾疼'],
+    departmentId: '315',
+    departmentName: '肾内科',
+    departmentCode: 'NEPH',
+    departmentDescription: '水肿、尿检异常及肾脏相关症状评估',
+    questions: [
+      { kind: 'location', text: '水肿主要在眼睑、脸部还是双腿？按压后会凹下去吗？' },
+      { kind: 'associated', text: '最近尿量有没有减少？尿里泡沫多不多？', negativeKeys: ['尿泡沫', '尿量减少'] },
+      { kind: 'history', text: '以前有肾炎、糖尿病或高血压病史吗？最近有没有用新的药物？' },
+    ],
+  },
+  {
+    id: 'rheumatology',
+    name: '风湿免疫不适',
+    keywords: ['晨僵', '类风湿', '风湿', '红斑狼疮', '关节晨僵', '关节变形', '反复口腔溃疡', '不明原因低热'],
+    departmentId: '316',
+    departmentName: '风湿免疫科',
+    departmentCode: 'RHEU',
+    departmentDescription: '关节晨僵、反复炎症及免疫相关症状评估',
+    questions: [
+      { kind: 'quality', text: '关节不适是对称的吗？早晨起床会发僵吗，活动后能缓解吗？' },
+      { kind: 'associated', text: '有没有低热、乏力、皮疹或反复口腔溃疡？', negativeKeys: ['低热', '乏力', '皮疹'] },
+      { kind: 'duration', text: '症状持续多久了？有没有越来越重？' },
     ],
   },
 ]
@@ -306,6 +349,69 @@ function isNegated(text: string, key: string): boolean {
   return /没有|不|未|否认|从未|并无/.test(before)
 }
 
+/**
+ * 口语说法 → 知识库标准关键词的归一化表。
+ * 用户怎么顺口怎么说，先统一成标准词再做匹配，覆盖面比纯关键词表大得多。
+ */
+const SYNONYMS: Array<[RegExp, string]> = [
+  [/拉稀|窜稀|闹肚子|跑肚/g, '腹泻'],
+  [/上吐下泻/g, '呕吐 腹泻'],
+  [/大姨妈|例假/g, '月经'],
+  [/长痘|起痘|爆痘/g, '痘痘'],
+  [/没胃口|吃不下饭|不想吃饭/g, '食欲不振'],
+  [/心口窝疼/g, '胃痛'],
+  [/看不清东西|看东西模糊/g, '视力下降'],
+  [/睡不着觉/g, '睡不着'],
+]
+
+/**
+ * 组合式症状规则：捕捉「部位 + 不适」的口语表达，弥补关键词表覆盖不到的说法。
+ * 中间间隔字符排除了「不/没」，避免把「头不疼」「胃没有痛」误判成阳性。
+ */
+const EXTRA_RULES: Array<{ id: string; label: string; pattern: RegExp }> = [
+  { id: 'neurology', label: '头部不适', pattern: /(头|脑袋|太阳穴|后脑勺)[^。！？，,不没]{0,4}(疼|痛|晕|昏|迷糊|嗡嗡响)/ },
+  { id: 'cardiac', label: '心前区不适', pattern: /(心口|心前区|胸口|胸部)[^。！？，,不没]{0,4}(疼|痛|闷|堵|发紧|压得慌)/ },
+  { id: 'digestive', label: '腹部不适', pattern: /(肚子|胃|腹部|上腹|下腹|小腹|肝区)[^。！？，,不没]{0,4}(疼|痛|胀|难受|不舒服)/ },
+  { id: 'ent_eye_dental', label: '五官不适', pattern: /(眼睛|耳朵|鼻子|嗓子|喉咙|牙|牙齿|咽喉|口腔)[^。！？，,不没]{0,4}(疼|痛|痒|干|堵|出血|看不清|听不清|不通气)/ },
+  { id: 'orthopedics', label: '关节骨骼不适', pattern: /(脖子|颈椎|肩膀|腰|膝盖|腿|胳膊|手腕|脚踝|关节)[^。！？，,不没]{0,4}(疼|痛|酸|麻|扭到|抬不起来|直不起来)/ },
+  { id: 'urinary', label: '排尿异常', pattern: /(尿|小便)[^。！？，,不没]{0,6}(频|急|疼|痛|血|不尽|失禁|浑浊)/ },
+]
+
+/** 应用口语归一化 */
+function normalizeText(text: string): string {
+  let result = text
+  for (const [pattern, replacement] of SYNONYMS) {
+    result = result.replace(pattern, replacement)
+  }
+  return result
+}
+
+/** 一次文本的归类结果 */
+interface MatchResult {
+  /** 命中关键词的类别 */
+  keywordMatched: SymptomCategory[]
+  /** 关键词 + 组合规则命中的全部类别（去重） */
+  categories: SymptomCategory[]
+  /** 仅由组合规则命中的类别 id → 展示标签 */
+  extraHits: Record<string, string>
+}
+
+function matchCategories(text: string): MatchResult {
+  const keywordMatched = CATEGORIES.filter((category) =>
+    category.keywords.some((keyword) => text.includes(keyword) && !isNegated(text, keyword)),
+  )
+  const categories = [...keywordMatched]
+  const extraHits: Record<string, string> = {}
+  for (const rule of EXTRA_RULES) {
+    if (!rule.pattern.test(text)) continue
+    const category = CATEGORIES.find((item) => item.id === rule.id)
+    if (!category) continue
+    if (!categories.some((item) => item.id === category.id)) categories.push(category)
+    extraHits[category.id] = rule.label
+  }
+  return { keywordMatched, categories, extraHits }
+}
+
 function extractDuration(text: string): string {
   const match = text.match(/(今天|昨天|前天|昨晚|今早|最近|半个多月|\d+|[一二两三四五六七八九十几]+)\s*(天|周|星期|个月|月|小时|分钟|年)/)
   return match?.[0].replace(/\s+/g, '') ?? ''
@@ -335,37 +441,40 @@ function mockReply(sessionId: string, content: string): string {
   const state = getState(sessionId)
   state.turn += 1
 
-  const matched = CATEGORIES.filter((category) =>
-    category.keywords.some((keyword) => content.includes(keyword) && !isNegated(content, keyword)),
-  )
+  const normalized = normalizeText(content)
+  const { keywordMatched, categories: matched, extraHits } = matchCategories(normalized)
   for (const category of matched) {
     if (!state.categoryIds.includes(category.id)) state.categoryIds.push(category.id)
     if (!state.symptoms.includes(category.name)) state.symptoms.push(category.name)
   }
+  for (const [id, label] of Object.entries(extraHits)) {
+    const viaKeyword = keywordMatched.some((category) => category.id === id)
+    if (!viaKeyword && !state.symptoms.includes(label)) state.symptoms.push(label)
+  }
 
   for (const category of CATEGORIES) {
     for (const keyword of category.keywords) {
-      if (isNegated(content, keyword) && !state.negativeTopics.includes(keyword)) {
+      if (isNegated(normalized, keyword) && !state.negativeTopics.includes(keyword)) {
         state.negativeTopics.push(keyword)
       }
     }
   }
 
-  const duration = extractDuration(content)
+  const duration = extractDuration(normalized)
   if (duration) state.duration = duration
 
   for (const rule of DANGER_RULES) {
-    if (rule.keys.some((key) => content.includes(key) && !isNegated(content, key))) {
+    if (rule.keys.some((key) => normalized.includes(key) && !isNegated(normalized, key))) {
       if (!state.dangerSignals.includes(rule.label)) state.dangerSignals.push(rule.label)
     }
   }
-  for (const signal of detectDanger(content)) {
+  for (const signal of detectDanger(normalized)) {
     if (!state.dangerSignals.includes(signal)) state.dangerSignals.push(signal)
   }
 
-  if (/加重|越来越|更严重|变重/.test(content)) state.chiefDetails.push('加重')
-  if (/发烧|发热/.test(content) && !state.chiefDetails.includes('伴发热')) state.chiefDetails.push('伴发热')
-  if (/咳痰/.test(content) && !state.chiefDetails.includes('咳痰')) state.chiefDetails.push('咳痰')
+  if (/加重|越来越|更严重|变重/.test(normalized)) state.chiefDetails.push('加重')
+  if (/发烧|发热/.test(normalized) && !state.chiefDetails.includes('伴发热')) state.chiefDetails.push('伴发热')
+  if (/咳痰/.test(normalized) && !state.chiefDetails.includes('咳痰')) state.chiefDetails.push('咳痰')
 
   if (state.dangerSignals.length > 0) {
     return `听到您提到${state.dangerSignals.join('、')}，我很担心您的安全。建议立即急诊就医，线上问诊不能替代急救；请联系急救服务或请身边的人陪同，不要独自等待线上回复。`
@@ -444,14 +553,25 @@ async function mockDepartments(sessionId: string): Promise<DepartmentMatch[]> {
   }
   if (!text.trim()) return [fallback]
 
-  const scored = CATEGORIES.map((category) => ({
-    category,
-    hits: category.keywords.filter((keyword) => text.includes(keyword)).length,
-    matched: category.keywords.filter((keyword) => text.includes(keyword)),
-  }))
-    .filter((item) => item.hits > 0)
+  const normalized = normalizeText(text)
+  const { keywordMatched, categories: allMatched, extraHits } = matchCategories(normalized)
+
+  const scored = keywordMatched
+    .map((category) => {
+      const matched = category.keywords.filter(
+        (keyword) => normalized.includes(keyword) && !isNegated(normalized, keyword),
+      )
+      return { category, hits: matched.length, matched }
+    })
     .sort((a, b) => b.hits - a.hits)
     .slice(0, 3)
+
+  // 组合规则（部位+不适）命中但关键词没覆盖到的说法，也纳入推荐
+  for (const [id, label] of Object.entries(extraHits)) {
+    if (scored.some((item) => item.category.id === id)) continue
+    const category = allMatched.find((item) => item.id === id)
+    if (category && scored.length < 3) scored.push({ category, hits: 1, matched: [label] })
+  }
 
   if (scored.length === 0) return [fallback]
 
@@ -468,18 +588,122 @@ async function mockDepartments(sessionId: string): Promise<DepartmentMatch[]> {
   }))
 }
 
-const MOCK_DOCTORS: DoctorMatch[] = [
-  {
-    doctor: { doctorId: '201', name: '演示医生', departmentId: '301', title: '主治医师', specialty: '常见病初步评估' },
-    schedule: { scheduleId: '401', doctorId: '201', departmentId: '301', visitDate: '', timeSlot: 'MORNING', remainingQuota: 6 },
-    reason: '当日有号',
-  },
-  {
-    doctor: { doctorId: '202', name: '演示医生二', departmentId: '301', title: '副主任医师', specialty: '综合门诊' },
-    schedule: { scheduleId: '402', doctorId: '202', departmentId: '301', visitDate: '', timeSlot: 'AFTERNOON', remainingQuota: 2 },
-    reason: '号源较充足',
-  },
-]
+/**
+ * 模拟排班的场次细分：上午两场、下午两场、晚上一个夜间加急场。
+ * 契约里 timeSlot 只有 MORNING/AFTERNOON/EVENING 三档，不可改动；
+ * 场次细分属于展示信息，由前端按 scheduleId 查表，后端排班接口就绪后可换成真实字段。
+ */
+const SCHEDULE_SESSIONS: Record<string, string> = {
+  '401': '上午 · 第1场（08:00–10:30）',
+  '402': '上午 · 第2场（10:30–12:00）',
+  '403': '下午 · 第1场（13:30–15:30）',
+  '404': '下午 · 第2场（15:30–17:30）',
+  '405': '夜间加急场（17:30–21:00）',
+  '406': '上午 · 第1场（08:00–10:30）',
+  '407': '上午 · 第2场（10:30–12:00）',
+  '408': '下午 · 第1场（13:30–15:30）',
+  '409': '下午 · 第2场（15:30–17:30）',
+  '410': '夜间加急场（17:30–21:00）',
+}
+
+/** 场次展示文案：查不到细分时返回空串，调用方回退到 timeSlot 标签 */
+export function scheduleSessionLabel(scheduleId: string): string {
+  return SCHEDULE_SESSIONS[scheduleId] ?? ''
+}
+
+/**
+ * 模拟医生池：每个科室两位医生（主任医师 + 副主任医师），姓名与擅长方向按科室区分，
+ * 避免"全国医院都是同一批医生"的出戏感。后端医生接口就绪后整块替换。
+ */
+const MOCK_DOCTOR_POOL: Record<string, { chief: string; associate: string; specialties: [string, string] }> = {
+  '301': { chief: '王志远', associate: '李晓芸', specialties: ['常见病初步评估与分诊', '多发病综合管理'] },
+  '302': { chief: '陈建国', associate: '周雅琴', specialties: ['肺部感染与慢阻肺诊治', '哮喘与呼吸道过敏性疾病'] },
+  '303': { chief: '刘德平', associate: '赵敏之', specialties: ['消化道出血与肝病', '胃肠疾病与消化内镜评估'] },
+  '304': { chief: '孙国华', associate: '钱雅雯', specialties: ['脑血管病与头痛', '睡眠障碍与神经免疫疾病'] },
+  '305': { chief: '吴天明', associate: '郑淑芬', specialties: ['冠心病与高血压', '心律失常与心力衰竭'] },
+  '306': { chief: '冯建军', associate: '许静怡', specialties: ['脊柱与关节疾病', '运动损伤与骨折修复'] },
+  '307': { chief: '蒋丽华', associate: '韩志强', specialties: ['过敏性皮肤病与湿疹', '痤疮与色素性疾病'] },
+  '308': { chief: '沈立群', associate: '曹雪梅', specialties: ['耳鼻咽喉疾病', '眼科与口腔常见病'] },
+  '309': { chief: '孟宪红', associate: '杜若楠', specialties: ['妇科内分泌与月经管理', '妇科炎症与宫颈疾病'] },
+  '310': { chief: '林春梅', associate: '高翔宇', specialties: ['儿童呼吸与消化疾病', '儿童保健与生长发育'] },
+  '311': { chief: '崔永刚', associate: '石晓琳', specialties: ['泌尿系结石与前列腺疾病', '排尿异常与泌尿感染'] },
+  '312': { chief: '范卫国', associate: '彭静姝', specialties: ['焦虑抑郁与情绪障碍', '青少年心理与睡眠问题'] },
+  '313': { chief: '程志刚', associate: '邱少华', specialties: ['急危重症抢救', '创伤与中毒救治'] },
+  '314': { chief: '潘慧敏', associate: '袁春生', specialties: ['糖尿病与代谢性疾病', '甲状腺疾病诊治'] },
+  '315': { chief: '丁文博', associate: '汪雅婷', specialties: ['肾炎与肾功能不全', '水肿与尿检异常'] },
+  '316': { chief: '侯丽娟', associate: '姜涛', specialties: ['类风湿关节炎与红斑狼疮', '强直性脊柱炎'] },
+}
+
+/**
+ * 演示用号源台账：挂号成功后在当前浏览器会话内扣减余号，让"约完号变少、约满后不可再约"
+ * 在演示中真实可见。仅存内存（刷新页面即还原），后端排班接口就绪后整块删除。
+ */
+const MOCK_QUOTA_BASE: Record<string, number> = {
+  '401': 2,
+  '403': 1,
+  '405': 3,
+  '406': 8,
+  '407': 0,
+  '409': 5,
+  '410': 2,
+}
+const mockQuotaLedger = new Map<string, number>()
+/** 最近一次生成排班的号源记录，挂号时据此定位要扣减的场次 */
+let mockLastBuilt: Array<{ key: string; scheduleId: string }> = []
+
+function quotaKey(departmentId: string, visitDate: string, scheduleId: string): string {
+  return `${departmentId}:${visitDate}:${scheduleId}`
+}
+
+/** 按科室生成模拟医生排班：主任医师场次少号源紧；副主任医师场次多，含一个约满场次演示约满状态 */
+function buildMockDoctors(departmentId: string, visitDate: string): DoctorMatch[] {
+  const departmentName = CATEGORIES.find((category) => category.departmentId === departmentId)?.departmentName ?? '门诊'
+  const pool = MOCK_DOCTOR_POOL[departmentId] ?? {
+    chief: '王志远',
+    associate: '李晓芸',
+    specialties: [`${departmentName}疑难疾病评估`, `${departmentName}常见病规范化诊疗`] as [string, string],
+  }
+
+  const chiefDoctor = { doctorId: `${departmentId}-C`, name: pool.chief, departmentId, title: '主任医师', specialty: pool.specialties[0] }
+  const associateDoctor = { doctorId: `${departmentId}-A`, name: pool.associate, departmentId, title: '副主任医师', specialty: pool.specialties[1] }
+
+  const quotaOf = (scheduleId: string): number => {
+    const key = quotaKey(departmentId, visitDate, scheduleId)
+    const current = mockQuotaLedger.get(key)
+    if (current === undefined) mockQuotaLedger.set(key, MOCK_QUOTA_BASE[scheduleId] ?? 0)
+    return mockQuotaLedger.get(key) as number
+  }
+
+  const makeSchedule = (doctorId: string, scheduleId: string, timeSlot: VisitSlot) => ({
+    scheduleId,
+    doctorId,
+    departmentId,
+    visitDate,
+    timeSlot,
+    remainingQuota: quotaOf(scheduleId),
+  })
+
+  const entries: Array<{ doctor: typeof chiefDoctor; scheduleId: string; timeSlot: VisitSlot; reason: string }> = [
+    { doctor: chiefDoctor, scheduleId: '401', timeSlot: 'MORNING', reason: '专家门诊 · 号源紧张' },
+    { doctor: chiefDoctor, scheduleId: '403', timeSlot: 'AFTERNOON', reason: '仅剩少量号源' },
+    { doctor: chiefDoctor, scheduleId: '405', timeSlot: 'EVENING', reason: '夜间加急 · 白天没时间可约' },
+    { doctor: associateDoctor, scheduleId: '406', timeSlot: 'MORNING', reason: '号源充足' },
+    { doctor: associateDoctor, scheduleId: '407', timeSlot: 'MORNING', reason: '该场次已约满，可约同日下午' },
+    { doctor: associateDoctor, scheduleId: '409', timeSlot: 'AFTERNOON', reason: '当日有号' },
+    { doctor: associateDoctor, scheduleId: '410', timeSlot: 'EVENING', reason: '夜间加急 · 白天没时间可约' },
+  ]
+
+  mockLastBuilt = entries.map((entry) => ({
+    key: quotaKey(departmentId, visitDate, entry.scheduleId),
+    scheduleId: entry.scheduleId,
+  }))
+
+  return entries.map((entry) => ({
+    doctor: entry.doctor,
+    schedule: makeSchedule(entry.doctor.doctorId, entry.scheduleId, entry.timeSlot),
+    reason: entry.reason,
+  }))
+}
 
 const MOCK_REGISTRATION: RegistrationDTO = {
   registrationId: '501',
@@ -570,11 +794,7 @@ export async function recommendDepartments(sessionId: string): Promise<Departmen
 /** 推荐医生 · 契约条目 recommendDoctors：POST /triage/sessions/{id}/doctors */
 export async function recommendDoctors(sessionId: string, req: RecommendRequest): Promise<DoctorMatch[]> {
   if (USE_MOCK_BOOKING) {
-    return delay(MOCK_DOCTORS.map((match) => ({
-      ...match,
-      doctor: { ...match.doctor, departmentId: req.departmentId },
-      schedule: { ...match.schedule, departmentId: req.departmentId, visitDate: req.visitDate },
-    })))
+    return delay(buildMockDoctors(req.departmentId, req.visitDate))
   }
   return unwrap((await http.post<ApiResponse<DoctorMatch[]>>(
     `/triage/sessions/${sessionId}/doctors`,
@@ -591,6 +811,12 @@ export async function registerPatient(
   idempotencyKey: string,
 ): Promise<RegistrationDTO> {
   if (USE_MOCK_BOOKING) {
+    // 演示扣减：从最近生成的排班里定位场次，余号减一（减到 0 即约满，页面会显示"约满"）
+    const entry = mockLastBuilt.find((item) => item.scheduleId === booking.scheduleId)
+    if (entry) {
+      const current = mockQuotaLedger.get(entry.key)
+      if (current !== undefined && current > 0) mockQuotaLedger.set(entry.key, current - 1)
+    }
     return delay({ ...MOCK_REGISTRATION, scheduleId: booking.scheduleId }, 800)
   }
   return unwrap((await http.post<ApiResponse<RegistrationDTO>>(

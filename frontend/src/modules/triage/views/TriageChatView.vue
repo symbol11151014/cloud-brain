@@ -8,14 +8,6 @@
       </div>
       <div class="header-actions">
         <el-button :disabled="sending" @click="newSession">新建会话</el-button>
-        <el-button
-          type="primary"
-          :disabled="!sessionId || sending"
-          :loading="reportLoading"
-          @click="makeReport"
-        >
-          生成导诊报告
-        </el-button>
       </div>
     </header>
 
@@ -117,9 +109,20 @@
       />
       <div class="input-actions">
         <span class="input-note">按 Enter 发送，Shift + Enter 换行</span>
-        <el-button type="primary" :loading="sending" :disabled="!draft.trim()" @click="sendDraft">
-          发送
-        </el-button>
+        <div class="input-buttons">
+          <el-button
+            type="primary"
+            plain
+            :disabled="!sessionId || sending"
+            :loading="reportLoading"
+            @click="makeReport"
+          >
+            生成导诊报告
+          </el-button>
+          <el-button type="primary" :loading="sending" :disabled="!draft.trim()" @click="sendDraft">
+            发送
+          </el-button>
+        </div>
       </div>
     </div>
 
@@ -193,6 +196,9 @@ const QUICK_QUESTIONS = [
   '胸口有点闷，有点心慌',
   '胃痛并伴有恶心',
   '最近睡眠不好，比较焦虑',
+  '膝盖疼，上下楼梯更明显',
+  '孩子发烧38度5，还拉肚子',
+  '最近心慌手抖，吃得多还瘦',
 ]
 const SESSION_KEY = 'triage.sessionId'
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
@@ -465,7 +471,8 @@ function onHelp() {
 .quick-row { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .5rem; }
 .quick-tag { cursor: pointer; border-radius: 999px; }
 .input-card { padding: .8rem; border: 1px solid var(--med-line); background: white; box-shadow: 0 5px 18px #193f4d0a; }
-.input-actions { margin-top: .55rem; }
+.input-actions { margin-top: .55rem; display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.input-buttons { display: flex; align-items: center; gap: .8rem; }
 .input-note, .disclaimer { color: var(--med-muted); font-size: .74rem; }
 .report-heading { justify-content: flex-start; }
 .danger-alert { margin-bottom: 1rem; }

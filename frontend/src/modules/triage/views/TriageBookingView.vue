@@ -92,31 +92,49 @@
 
       <el-alert v-if="docError" type="error" :title="docError" show-icon class="booking-alert" @close="docError = ''" />
       <div v-if="docLoading" v-loading="true" class="loading-area" />
-      <div v-else-if="doctors.length" class="card-grid">
-        <el-card v-for="match in doctors" :key="match.schedule.scheduleId" shadow="hover" class="pick-card doctor-card">
+      <div v-else-if="doctors.length" class="doctor-list">
+        <el-card
+          v-for="group in doctorGroups"
+          :key="group.doctor.doctorId"
+          shadow="hover"
+          class="doctor-group-card"
+        >
           <div class="doctor-header">
-            <div class="doctor-avatar">{{ match.doctor.name.slice(-1) }}</div>
+            <div class="doctor-avatar">{{ group.doctor.name.slice(-1) }}</div>
             <div class="doctor-info">
-              <b>{{ match.doctor.name }}</b>
-              <span>{{ match.doctor.title }} · {{ pendingDepartmentName }}</span>
+              <b>{{ group.doctor.name }} · {{ group.doctor.title }}</b>
+              <span>{{ pendingDepartmentName }} · 擅长：{{ group.doctor.specialty || '—' }}</span>
             </div>
-            <el-tag size="small" effect="plain">{{ match.reason }}</el-tag>
           </div>
-          <p class="description">擅长：{{ match.doctor.specialty || '—' }}</p>
-          <div class="schedule-box">
-            <div><span class="schedule-date">{{ match.schedule.visitDate }}</span><span>{{ slotLabel(match.schedule.timeSlot) }}</span></div>
-            <el-tag :type="match.schedule.remainingQuota > 0 ? 'success' : 'danger'" effect="light" round>
-              {{ match.schedule.remainingQuota > 0 ? `剩余 ${match.schedule.remainingQuota} 个号源` : '号源已满' }}
-            </el-tag>
+          <div class="session-list">
+            <div
+              v-for="match in group.matches"
+              :key="match.schedule.scheduleId"
+              class="session-row"
+            >
+              <div class="session-info">
+                <span class="session-name">{{ scheduleSessionLabel(match.schedule.scheduleId) || slotLabel(match.schedule.timeSlot) }}</span>
+                <span class="session-date">{{ match.schedule.visitDate }}</span>
+              </div>
+              <el-tag size="small" effect="plain">{{ match.reason }}</el-tag>
+              <el-tag
+                size="small"
+                :type="match.schedule.remainingQuota > 0 ? 'success' : 'danger'"
+                effect="light"
+                round
+              >
+                {{ match.schedule.remainingQuota > 0 ? `余 ${match.schedule.remainingQuota}` : '约满' }}
+              </el-tag>
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="match.schedule.remainingQuota <= 0"
+                @click="chooseDoctor(match)"
+              >
+                选择该时段
+              </el-button>
+            </div>
           </div>
-          <el-button
-            class="choose-button"
-            type="primary"
-            :disabled="match.schedule.remainingQuota <= 0"
-            @click="chooseDoctor(match)"
-          >
-            选择该时段
-          </el-button>
         </el-card>
       </div>
       <el-empty v-else-if="!docLoading && !docError" description="该日期暂无可用号源，请更换日期">
@@ -150,7 +168,7 @@
           <el-descriptions-item label="就诊科室">{{ chosen.departmentName }}</el-descriptions-item>
           <el-descriptions-item label="医生">{{ chosen.doctor.name }}（{{ chosen.doctor.title }}）</el-descriptions-item>
           <el-descriptions-item label="就诊日期">{{ chosen.schedule.visitDate }}</el-descriptions-item>
-          <el-descriptions-item label="预约时段">{{ slotLabel(chosen.schedule.timeSlot) }}</el-descriptions-item>
+          <el-descriptions-item label="预约时段">{{ scheduleSessionLabel(chosen.schedule.scheduleId) || slotLabel(chosen.schedule.timeSlot) }}</el-descriptions-item>
           <el-descriptions-item label="患者">{{ patientLabel }}</el-descriptions-item>
         </el-descriptions>
         <p class="confirm-note">请确保预约信息准确。挂号是否成功以提交后的系统回执为准。</p>
@@ -170,17 +188,38 @@
               <el-descriptions-item label="科室">{{ chosen?.departmentName || '—' }}</el-descriptions-item>
               <el-descriptions-item label="医生">{{ chosen?.doctor.name || '—' }}</el-descriptions-item>
               <el-descriptions-item label="就诊日期">{{ chosen?.schedule.visitDate || '—' }}</el-descriptions-item>
-              <el-descriptions-item label="预约时段">{{ chosen ? slotLabel(chosen.schedule.timeSlot) : '—' }}</el-descriptions-item>
+              <el-descriptions-item label="预约时段">{{ chosen ? (scheduleSessionLabel(chosen.schedule.scheduleId) || slotLabel(chosen.schedule.timeSlot)) : '—' }}</el-descriptions-item>
               <el-descriptions-item label="状态">{{ statusLabel(result.status) }}</el-descriptions-item>
             </el-descriptions>
             <div class="receipt-actions">
               <el-button type="primary" @click="viewRegistration">查看挂号详情</el-button>
-              <el-button @click="reset">完成</el-button>
+              <el-button @click="finishBooking">完成</el-button>
             </div>
           </el-card>
         </template>
       </el-result>
     </section>
+
+    <el-dialog
+      v-model="detailVisible"
+      :title="detailMode === 'receipt' ? '挂号回执' : '挂号详情'"
+      width="26rem"
+      @closed="onDetailClosed"
+    >
+      <el-descriptions :column="1" border>
+        <el-descriptions-item label="挂号编号">{{ detail?.registrationId || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="就诊编号">{{ detail?.encounterId || '待分配' }}</el-descriptions-item>
+        <el-descriptions-item label="就诊科室">{{ chosen?.departmentName || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="医生">{{ chosen ? `${chosen.doctor.name}（${chosen.doctor.title}）` : '—' }}</el-descriptions-item>
+        <el-descriptions-item label="就诊日期">{{ chosen?.schedule.visitDate || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="预约时段">{{ chosen ? (scheduleSessionLabel(chosen.schedule.scheduleId) || slotLabel(chosen.schedule.timeSlot)) : '—' }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ detail ? statusLabel(detail.status) : '—' }}</el-descriptions-item>
+      </el-descriptions>
+      <p class="dialog-note">请按预约时间携带有效证件到院报到；如需改期，请提前取消后重新挂号。</p>
+      <template #footer>
+        <el-button type="primary" @click="detailVisible = false">好的，我知道了</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -194,6 +233,7 @@ import {
   recommendDepartments,
   recommendDoctors,
   registerPatient,
+  scheduleSessionLabel,
 } from '../api/triage'
 import type {
   BookingRequest,
@@ -220,6 +260,9 @@ const bookingError = ref('')
 const visitDate = ref('')
 const booking = ref(false)
 const result = ref<RegistrationDTO | null>(null)
+const detailVisible = ref(false)
+const detailMode = ref<'receipt' | 'detail'>('receipt')
+const detail = ref<RegistrationDTO | null>(null)
 const chosen = ref<(DoctorMatch & { departmentName: string }) | null>(null)
 const pendingDepartmentId = ref('')
 const pendingDepartmentName = ref('')
@@ -231,6 +274,17 @@ const dateOptions = computed(() => {
   const month = `${date.getMonth() + 1}`.padStart(2, '0')
   const day = `${date.getDate()}`.padStart(2, '0')
   return `${year}-${month}-${day}`
+})
+
+/** 医生分组：同一医生的多场次归到一张卡片里，按医院放号的样式展示 */
+const doctorGroups = computed(() => {
+  const map = new Map<string, { doctor: DoctorMatch['doctor']; matches: DoctorMatch[] }>()
+  for (const match of doctors.value) {
+    const id = match.doctor.doctorId
+    if (!map.has(id)) map.set(id, { doctor: match.doctor, matches: [] })
+    map.get(id)?.matches.push(match)
+  }
+  return [...map.values()]
 })
 
 const SLOT_LABELS: Record<VisitSlot, string> = {
@@ -352,11 +406,24 @@ async function confirmBooking() {
 async function viewRegistration() {
   if (!result.value) return
   try {
-    const detail = await getRegistrationDetail(result.value.registrationId)
-    ElMessage.info(`挂号编号：${detail.registrationId}，状态：${statusLabel(detail.status)}`)
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '获取挂号详情失败')
+    detail.value = await getRegistrationDetail(result.value.registrationId)
+  } catch {
+    // 详情接口异常时退回挂号时保存的回执数据，保证弹窗一定有内容
+    detail.value = result.value
   }
+  detailMode.value = 'detail'
+  detailVisible.value = true
+}
+
+/** 点「完成」：先弹挂号回执，用户看完关闭弹窗后再回到选科室页面 */
+function finishBooking() {
+  detail.value = result.value
+  detailMode.value = 'receipt'
+  detailVisible.value = true
+}
+
+function onDetailClosed() {
+  if (detailMode.value === 'receipt') reset()
 }
 
 function reset() {
@@ -411,15 +478,19 @@ function backToChat() {
 .description { min-height: 2.6rem; margin: .5rem 0; color: var(--med-muted); font-size: .84rem; line-height: 1.6; }
 .reason-line { margin-top: .7rem; }
 .filter-row { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin: .7rem 0; }
-.doctor-card { cursor: default; }
-.doctor-header { display: flex; align-items: center; gap: .6rem; }
+.doctor-list { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+.doctor-group-card { border: 1px solid var(--med-line); border-radius: var(--med-card-radius); }
+.doctor-header { display: flex; align-items: center; gap: .6rem; padding-bottom: .6rem; border-bottom: 1px solid var(--med-line); }
 .doctor-avatar { flex: 0 0 2.6rem; width: 2.6rem; height: 2.6rem; display: grid; place-items: center; border-radius: 50%; color: var(--med-primary-dark); background: #e5f2ef; font-weight: 700; }
 .doctor-info { display: flex; flex: 1; flex-direction: column; gap: .2rem; }
-.doctor-info span { color: var(--med-muted); font-size: .76rem; }
-.schedule-box { display: flex; justify-content: space-between; align-items: center; margin: .8rem 0; padding: .7rem; border-radius: 12px; background: var(--med-soft); }
-.schedule-box > div { display: flex; flex-direction: column; gap: .2rem; color: var(--med-muted); font-size: .8rem; }
-.schedule-date { color: var(--med-ink); font-weight: 600; }
-.choose-button { width: 100%; }
+.doctor-info b { font-size: 1rem; }
+.doctor-info span { color: var(--med-muted); font-size: .78rem; }
+.session-list { display: flex; flex-direction: column; }
+.session-row { display: flex; align-items: center; gap: .8rem; padding: .65rem .2rem; border-bottom: 1px dashed var(--med-line); }
+.session-row:last-child { border-bottom: none; }
+.session-info { display: flex; flex: 1; flex-direction: column; gap: .15rem; min-width: 13rem; }
+.session-name { font-weight: 600; font-size: .9rem; }
+.session-date { color: var(--med-muted); font-size: .76rem; }
 .confirm-card, .receipt-card { width: 100%; max-width: 38rem; margin: 0 auto; border: 1px solid var(--med-line); border-radius: var(--med-card-radius); }
 .all-dept-collapse { margin-top: .9rem; border: 1px solid var(--med-line); border-radius: 14px; background: white; --el-collapse-border-color: var(--med-line); }
 .all-dept-collapse :deep(.el-collapse-item__header) { padding: 0 .9rem; color: var(--med-primary-dark); font-weight: 600; }
@@ -431,6 +502,7 @@ function backToChat() {
 .all-dept-item span { color: var(--med-muted); font-size: .74rem; line-height: 1.5; }
 .all-dept-note { margin: .7rem 0 0; color: var(--med-muted); font-size: .74rem; }
 .confirm-note { margin: .8rem 0; color: var(--med-muted); font-size: .82rem; }
+.dialog-note { margin: .9rem 0 0; color: var(--med-muted); font-size: .8rem; line-height: 1.6; }
 .confirm-actions, .receipt-actions { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1rem; }
 .error-actions { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
 .success-section { padding: .5rem 0; }
