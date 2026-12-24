@@ -335,7 +335,7 @@ export interface paths {
         put?: never;
         /**
          * 智能挂号
-         * @description 患者｜直接挂号省略 sessionId；导诊后挂号传入本人会话编号，校验失败不得转为直接挂号。患者确认后调用 createRegistration，原子扣号并生成 WAITING 就诊。
+         * @description 患者｜直接挂号省略 sessionId；导诊后挂号传入本人会话编号，校验失败不得转为直接挂号。患者确认后调用 createRegistration，原子扣号并生成 WAITING 就诊
          */
         post: operations["registerPatient"];
         delete?: never;
@@ -373,7 +373,7 @@ export interface paths {
         };
         /**
          * 就诊导诊摘要
-         * @description 医生｜按就诊编号读取已关联问诊摘要
+         * @description 医生｜仅查询本人有权访问的就诊。200 返回本次导诊摘要，204 表示就诊存在但无摘要，404 表示就诊不存在
          */
         get: operations["encounterSummary"];
         put?: never;
@@ -3150,6 +3150,13 @@ export interface operations {
                         traceId: string;
                     };
                 };
+            };
+            /** @description 就诊存在但无导诊摘要，无响应体，医生可手动录入 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Error400"];
             401: components["responses"]["Error401"];
