@@ -240,14 +240,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
-  createSession,
   getRegistrationDetail,
   listAllDepartments,
+  listPublicDoctorSchedules,
   recommendDepartments,
   recommendDoctors,
   registerPatient,
   scheduleSessionLabel,
-  USE_MOCK_BOOKING,
 } from '../api/triage'
 import type {
   BookingRequest,
@@ -375,16 +374,13 @@ async function loadDoctors() {
   docLoading.value = true
   docError.value = ''
   try {
-    // 直接挂号（无导诊会话）：真实接口模式下，医生推荐契约路径要求会话编号，
-    // 先创建一个技术会话承载查询；模拟模式下跳过，不产生额外请求。
-    if (!sessionId.value && !USE_MOCK_BOOKING) {
-      const session = await createSession()
-      sessionId.value = session.sessionId
-    }
-    doctors.value = await recommendDoctors(sessionId.value, {
-      departmentId: pendingDepartmentId.value,
-      visitDate: visitDate.value,
-    })
+    doctors.value = sessionId.value
+      ? await recommendDoctors(sessionId.value, {
+          departmentId: pendingDepartmentId.value,
+          visitDate: visitDate.value,
+        })
+      // 直接挂号（无导诊会话）：走公共科室/医生/排班查询接口，不创建临时会话
+      : await listPublicDoctorSchedules(pendingDepartmentId.value, visitDate.value)
   } catch (error) {
     docError.value = error instanceof Error ? error.message : '获取推荐医生失败'
   } finally {

@@ -7,34 +7,31 @@ import type {
   BookingRequest,
   DepartmentDTO,
   DepartmentMatch,
+  DoctorDTO,
   DoctorMatch,
   MessageResult,
   RecommendRequest,
   RegistrationDTO,
+  ScheduleDTO,
   SessionResult,
   TriageSummaryDTO,
   VisitSlot,
 } from '../types/triage'
 
 /**
- * 环境判断：pnpm dev 本地开发为 true，pnpm build 生产构建为 false（Vite 内置，无需配置）。
+ * 环境变量开关（frontend/.env.local 配置，均默认关闭，需要独立联调时再开启，示例见 .env.example）：
+ * - VITE_USE_MOCK_BOOKING=1：科室/医生/排班/挂号使用本地模拟数据（真实挂号接口就绪后关闭）
+ * - VITE_USE_TRIAGE_AUTH=1：导诊聊天接口挂载本地联调身份 Bearer demo-101
+ *   （docs/development/triage-local.md 约定，正式登录/JWT 上线后关闭并删除本常量）
  */
-const IS_LOCAL_DEV = import.meta.env.DEV
+export const USE_MOCK_BOOKING = import.meta.env.VITE_USE_MOCK_BOOKING === '1'
 
-/**
- * 联调开关（拆两组）：
- * - USE_MOCK_CHAT：聊天四接口（创建会话/发消息/历史/摘要）。false = 已对接张潇予的本地联调环境
- *   （H2 内存库，无需 MySQL/登录认证，对接文档见 docs/development/triage-local.md）。
- * - USE_MOCK_BOOKING：科室/医生推荐与挂号。后端尚未交付，仅在本地开发模式启用模拟数据；
- *   生产构建自动关闭，避免正式环境出现模拟挂号成功。
- * - LOCAL_TRIAGE_HEADERS：本地联调专用身份头（docs/development/triage-local.md 约定
- *   Bearer demo-101），仅本地开发模式挂载；正式登录（JWT）上线后由公共拦截器统一处理，
- *   到时删除本常量即可。
- */
+const USE_TRIAGE_AUTH = import.meta.env.VITE_USE_TRIAGE_AUTH === '1'
+
+/** 聊天四接口（创建会话/发消息/历史/摘要）已对接张潇予的联调环境，未走模拟 */
 const USE_MOCK_CHAT = false
-export const USE_MOCK_BOOKING = IS_LOCAL_DEV
 
-const LOCAL_TRIAGE_HEADERS: Record<string, string> = IS_LOCAL_DEV
+const LOCAL_TRIAGE_HEADERS: Record<string, string> = USE_TRIAGE_AUTH
   ? { Authorization: 'Bearer demo-101' }
   : {}
 
@@ -786,6 +783,15 @@ export async function getSummary(sessionId: string): Promise<TriageSummaryDTO> {
  * 真实上线后此接口替换为师喏笛的科室查询（DepartmentQueryApi），页面代码不变。
  */
 export async function listAllDepartments(): Promise<DepartmentDTO[]> {
+  // 真实模式：公共科室列表（无需导诊会话）；模拟模式：本地科室目录
+  if (!USE_MOCK_BOOKING) {
+    const page = unwrap(
+      (await http.get<ApiResponse<PageResult<DepartmentDTO>>>('/departments', {
+        params: { pageNum: 1, pageSize: 50 },
+      })).data,
+    )
+    return page.records
+  }
   return delay(
     CATEGORIES.map((category) => ({
       departmentId: category.departmentId,
@@ -794,6 +800,41 @@ export async function listAllDepartments(): Promise<DepartmentDTO[]> {
       description: category.departmentDescription,
     })),
     200,
+  )
+}
+
+/**
+ * 直接挂号 · 公共医生排班查询（无需导诊会话）
+ * GET /doctors?departmentId= 与 GET /schedules?departmentId=&visitDate=，按医生聚合排班
+ */
+export async function listPublicDoctorSchedules(departmentId: string, visitDate: string): Promise<DoctorMatch[]> {
+  // 模拟模式：本地生成医生排班，与真实接口保持同一返回结构
+  if (USE_MOCK_BOOKING) return delay(buildMockDoctors(departmentId, visitDate))
+
+  const doctorPage = unwrap(
+    (await http.get<ApiResponse<PageResult<DoctorDTO>>>('/doctors', {
+      params: { departmentId, pageNum: 1, pageSize: 50 },
+    })).data,
+  )
+  const schedulePage = unwrap(
+    (await http.get<ApiResponse<PageResult<ScheduleDTO>>>('/schedules', {
+      params: { departmentId, visitDate, pageNum: 1, pageSize: 100 },
+    })).data,
+  )
+
+  const schedulesByDoctor = new Map<string, ScheduleDTO[]>()
+  for (const schedule of schedulePage.records) {
+    const list = schedulesByDoctor.get(schedule.doctorId) ?? []
+    list.push(schedule)
+    schedulesByDoctor.set(schedule.doctorId, list)
+  }
+
+  return doctorPage.records.flatMap((doctor) =>
+    (schedulesByDoctor.get(doctor.doctorId) ?? []).map((schedule) => ({
+      doctor,
+      schedule,
+      reason: schedule.remainingQuota > 0 ? '当日有号' : '号源已满',
+    })),
   )
 }
 
