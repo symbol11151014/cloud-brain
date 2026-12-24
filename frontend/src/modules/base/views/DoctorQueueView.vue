@@ -28,6 +28,8 @@ const summary = ref<S['TriageSummaryDTO']>()
 const summaryMissing = ref(false)
 const summaryError = ref('')
 const summaryBusy = ref(false)
+const profileBusy = ref(false)
+const profileNote = ref('')
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -50,41 +52,66 @@ function ageOf(birthDate?: string) {
 
 const queueEmpty = computed(() => !busy.value && !rows.value.length)
 
+// 快速切换就诊时丢弃过期响应：序号不匹配的旧结果一律不落地，防止摘要串位。
+let selectSeq = 0
+
 async function load() {
+  selectSeq++
   busy.value = true
   error.value = notice.value = ''
   try {
     rows.value = await queries.encounters(status.value || undefined)
     selected.value = undefined
     summary.value = undefined
-    // 就诊列表不带患者与科室名称，并行补齐；个别档案暂不可读不影响列表展示。
-    const ids = [...new Set(rows.value.map(row => row.patientId))]
-    const results = await Promise.allSettled(ids.map(async id => {
-      if (!patients.value[id]) patients.value[id] = await queries.patient(id)
-    }))
-    const failed = results.filter(r => r.status === 'rejected').length
-    if (failed) notice.value = `${failed} 位患者档案暂不可读（就诊关联数据可能未初始化），已用编号兜底显示。`
+    // 候诊名单不转调患者档案：后端 fail-closed，仅接诊中放行（交接文档第 6/8 节）。
   } catch (e) {
     error.value = isAxiosError(e)
       ? e.response?.data?.message || '候诊列表读取失败，请检查登录状态与联调环境'
       : e instanceof Error ? e.message : '操作失败'
+    if (isAxiosError(e) && e.response?.status === 404) {
+      error.value += '（就诊接口可能尚未合入，待挂号/就诊模块合并后即可展示）'
+    }
   } finally { busy.value = false }
 }
 
+// 患者档案仅接诊中可读（IN_PROGRESS），候诊/已完成由后端 403 拒绝，这里按需加载。
+async function loadProfile(row: S['EncounterDTO'], seq: number) {
+  if (row.status !== 'IN_PROGRESS' || patients.value[row.patientId]) return
+  profileBusy.value = true
+  profileNote.value = ''
+  try {
+    const profile = await queries.patient(row.patientId)
+    if (seq !== selectSeq) return
+    patients.value[row.patientId] = profile
+  } catch {
+    if (seq !== selectSeq) return
+    profileNote.value = '患者档案暂不可读，已按编号展示（需与该患者存在接诊中记录）。'
+  } finally {
+    if (seq === selectSeq) profileBusy.value = false
+  }
+}
+
 async function select(row: S['EncounterDTO']) {
+  const seq = ++selectSeq
   selected.value = row
   summary.value = undefined
   summaryMissing.value = false
   summaryError.value = ''
+  profileNote.value = ''
+  void loadProfile(row, seq)
   summaryBusy.value = true
   try {
     // 复用统一的导诊摘要契约适配：200 返回摘要，204 无摘要，404 报错。
     const found = await loadTriageSummary(row.encounterId)
+    if (seq !== selectSeq) return
     if (found) summary.value = found
     else summaryMissing.value = true
   } catch (e) {
+    if (seq !== selectSeq) return
     summaryError.value = e instanceof Error ? e.message : '导诊摘要读取失败'
-  } finally { summaryBusy.value = false }
+  } finally {
+    if (seq === selectSeq) summaryBusy.value = false
+  }
 }
 
 async function start(row: S['EncounterDTO']) {
@@ -155,13 +182,21 @@ onMounted(async () => {
         <h2>患者信息</h2>
         <dl>
           <dt>姓名</dt><dd>{{ nameOf(selected) }}</dd>
-          <dt>性别</dt><dd>{{ genderLabel(patientOf(selected)?.gender) }}</dd>
-          <dt>年龄</dt><dd>{{ ageOf(patientOf(selected)?.birthDate) }}</dd>
+          <dt>性别</dt><dd>{{ patientOf(selected) ? genderLabel(patientOf(selected)?.gender) : '—' }}</dd>
+          <dt>年龄</dt><dd>{{ patientOf(selected) ? ageOf(patientOf(selected)?.birthDate) : '—' }}</dd>
           <dt>病历号</dt><dd>{{ patientOf(selected)?.medicalRecordNo || '暂不可读' }}</dd>
           <dt>科室</dt><dd>{{ deptOf(selected.departmentId) }}</dd>
           <dt>就诊编号</dt><dd>{{ selected.encounterId }}</dd>
           <dt>状态</dt><dd>{{ STATUS_LABEL[selected.status] }}</dd>
         </dl>
+        <small v-if="selected.status === 'WAITING'" class="note">
+          候诊中不开放患者档案（后端 fail-closed），开始接诊后即可查看完整档案。
+        </small>
+        <small v-else-if="selected.status === 'COMPLETED'" class="note">
+          仅接诊中可查看患者档案；已完成就诊请到病历模块查看。
+        </small>
+        <small v-else-if="profileBusy" class="note" role="status">正在读取患者档案…</small>
+        <small v-else-if="profileNote" class="note" role="alert">{{ profileNote }}</small>
 
         <h3>导诊摘要</h3>
         <p v-if="summaryBusy" role="status">正在读取导诊摘要…</p>
@@ -197,5 +232,6 @@ onMounted(async () => {
 <style scoped>
 .line.filter { margin-top:0; flex-wrap:wrap }
 dl dt { min-width:64px }
+.note { display:block; margin-top:10px }
 </style>
 <style scoped src="./workspace.css"></style>
