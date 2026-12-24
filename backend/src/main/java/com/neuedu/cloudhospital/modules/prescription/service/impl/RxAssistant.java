@@ -38,11 +38,12 @@ public class RxAssistant {
     private final ObjectMapper json;
     private final Validator validator;
     private final ObjectProvider<ChatModel> models;
+    private final PrescriptionModelConfig prescriptionModel;
     private final com.neuedu.cloudhospital.ai.client.AiClient client;
     private final boolean openAi;
 
     public RxAssistant(SafetyReview review,RxAccess access,RxQueries queries,RxWorkflow workflow,RxMapper db,ObjectMapper json,Validator validator,
-                       ObjectProvider<ChatModel> models,
+                       ObjectProvider<ChatModel> models, PrescriptionModelConfig prescriptionModel,
                        com.neuedu.cloudhospital.ai.client.AiClient client,
                        @org.springframework.beans.factory.annotation.Value("${hospital.ai.mode:mock}") String mode) {
         this.client=client;
@@ -55,6 +56,7 @@ public class RxAssistant {
         this.json=json;
         this.validator=validator;
         this.models=models;
+        this.prescriptionModel=prescriptionModel;
     }
 
     private TrainingIndex training;
@@ -72,9 +74,13 @@ public class RxAssistant {
     }
 
     private ChatModel model() {
-        var model=models.getIfAvailable();
+        var model=selectedModel();
         require(model!=null,502,"尚未接入公共模型，未执行工具");
         return model;
+    }
+
+    private ChatModel selectedModel() {
+        return prescriptionModel.configured() ? prescriptionModel.model() : models.getIfAvailable();
     }
 
     private static boolean timedOut(Throwable error) {
@@ -101,8 +107,8 @@ public class RxAssistant {
         }
 
         // The common client currently exposes text only. Never use it to authorize a save.
-        var chat=models.getIfAvailable();
-        require(chat!=null || openAi,502,"未配置可用模型");
+        var chat=selectedModel();
+        require(chat!=null || (!prescriptionModel.configured() && openAi),502,"未配置可用模型");
 
         Throwable lastFailure=null;
         boolean lastWasFormatFailure=false;
