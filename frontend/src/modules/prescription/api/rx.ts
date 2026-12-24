@@ -1,3 +1,4 @@
+import { loadTriageSummary } from '../../../api/triageSummary'
 import { http } from '../../../api/http'
 import type { ApiResponse, PageResult, DiagnosisDTO, PrescriptionDTO, PrescriptionItemDTO,
   DrugDTO, ClinicalInfoDTO, EncounterDTO, PatientDTO, HealthProfileDTO, components } from '../../../types/shared'
@@ -30,7 +31,7 @@ type CaseInput={clinical:ClinicalInfoDTO;diagnosisId:string;drugIds?:string[]}
 export type Usage={source:string;doses:string[];route:string;counts:number[];minDays:number;maxDays:number}
 export type Review={assessment:string;reviewPoints:string;days?:number|null;route?:string|null}
 export const rx={
-  summary:(id:string)=>call<Model['TriageSummaryDTO']>('/triage/encounters/'+id+'/summary'),
+  summary: loadTriageSummary,
   archived:(patient:string,page:number)=>call<PageResult<Model['MedicalRecordSummaryDTO']>>(
     '/records?patientId='+patient+'&status=ARCHIVED&pageNum='+page+'&pageSize=10'),
   record:(id:string)=>call<Model['RecordResult']>('/records/'+id),

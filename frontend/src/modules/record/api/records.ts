@@ -1,3 +1,4 @@
+import { loadTriageSummary } from '../../../api/triageSummary'
 import { http } from '../../../api/http'
 import type { ApiResponse, PageResult, components } from '../../../types/shared'
 
@@ -46,11 +47,7 @@ export const records = {
   // 每次就诊只完成一次，刷新页面后重试仍复用同一键。
   complete: (id: string) => data<S['EncounterDTO']>(
     http.post('/encounters/' + id + '/complete', null, keyHeader('emr-complete-' + id))),
-  async triage(id: string) {
-    const response = await http.get('/triage/encounters/' + id + '/summary')
-    if (response.status === 204) return undefined
-    return data<S['TriageSummaryDTO']>(Promise.resolve(response))
-  },
+  triage: loadTriageSummary,
   profile: (id: string) => data<S['HealthProfileDTO']>(http.get(root + '/health-profiles/' + id)),
   diagnoses: (encounterId: string) => list<S['DiagnosisDTO']>('/prescriptions/diagnoses', { encounterId }),
   prescriptions: (encounterId: string) => list<S['PrescriptionDTO']>('/prescriptions', { encounterId, status: 'CONFIRMED' }),

@@ -134,17 +134,14 @@ function replace(o:PrescriptionDTO){
   choose(o)
   orders.value=[o,...orders.value.filter(x=>x.prescriptionId!==o.prescriptionId)]
 }
-const summaryError=ref('')
+const summaryNotice=ref('')
 async function prefill(){
-  try{
-    const s=await rx.summary(id)
-    if(s.encounterId!==id){summaryError.value='导诊摘要与本次就诊不匹配，已忽略';return}
-    const symptoms=s.symptoms.map(x=>x.trim()).filter(Boolean).join('、')
-    if(!info.chiefComplaint)info.chiefComplaint=s.chiefComplaint.trim()
-    if(!info.presentIllness&&symptoms)info.presentIllness=[symptoms,s.duration?.trim()].filter(Boolean).join('，')
-  }catch(e){
-    if(!isAxiosError(e)||e.response?.status!==404)summaryError.value='导诊摘要读取失败，请手动录入'
-  }
+  const s=await rx.summary(id)
+  summaryNotice.value=s ? '' : '本次就诊无导诊摘要，请手动录入。'
+  if(!s)return
+  const symptoms=s.symptoms.map(x=>x.trim()).filter(Boolean).join('、')
+  if(!info.chiefComplaint)info.chiefComplaint=s.chiefComplaint.trim()
+  if(!info.presentIllness&&symptoms)info.presentIllness=[symptoms,s.duration?.trim()].filter(Boolean).join('，')
 }
 // Only virtual preview cases may keep unsent text across a tab refresh.
 const draftKey='rx:preview:clinical:'+id
@@ -418,7 +415,7 @@ function save(){
           <h2 class="clinical-title">临床信息</h2>
           <p class="past">既往史　{{profile?.pastHistory||'待核对'}}</p>
           <template v-if="active">
-            <p v-if="summaryError" role="alert">{{summaryError}}</p>
+            <p v-if="summaryNotice" role="status">{{summaryNotice}}</p>
             <RecordHistory :patient="visit.patientId" :encounter="id" @cite="text=>{info.treatmentHistory=text;suggestions=[]}"/>
             <label v-if="info.treatmentHistory!==undefined">相关诊疗史<textarea v-model="info.treatmentHistory" @input="suggestions=[]"></textarea></label>
             <label>主诉<input ref="complaintField" v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>

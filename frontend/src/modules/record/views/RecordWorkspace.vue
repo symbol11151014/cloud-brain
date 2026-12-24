@@ -110,12 +110,9 @@ async function load() {
     dx.value = diagnoses
     rx.value = prescriptions
     clinical.value = { encounterId: e.encounterId, chiefComplaint: '', presentIllness: '' }
-    try {
-      const summary = await records.triage(e.encounterId)
-      if (summary && summary.encounterId !== e.encounterId) throw new Error('摘要与本次就诊不符')
-      if (summary) clinical.value.chiefComplaint = summary.chiefComplaint
-      notice.value = summary ? '已预填导诊主诉，请医生核对并补录现病史。' : '本次无导诊摘要，请手动填写。'
-    } catch { error.value = '导诊摘要读取失败，请核实来源或由医生手动录入。' }
+    const summary = await records.triage(e.encounterId)
+    if (summary) clinical.value.chiefComplaint = summary.chiefComplaint
+    notice.value = summary ? '已预填导诊主诉，请医生核对并补录现病史。' : '本次无导诊摘要，请手动填写。'
     saved.value = fingerprint.value
   }
   profile.value = p
