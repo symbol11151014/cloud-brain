@@ -1,7 +1,7 @@
 package com.neuedu.cloudhospital.modules.triage.controller;
 
 import com.neuedu.cloudhospital.common.result.ApiResponse;
-import com.neuedu.cloudhospital.modules.base.service.ScheduleQuotaService;
+import com.neuedu.cloudhospital.common.exception.BizException;
 import com.neuedu.cloudhospital.modules.triage.service.InterviewService;
 import com.neuedu.cloudhospital.modules.triage.service.RegistrationService;
 import com.neuedu.cloudhospital.shared.dto.RegistrationDTO;
@@ -66,10 +66,11 @@ public class RegistrationController {
                 new ApiResponse<>(ex.code, ex.getMessage(), null, UUID.randomUUID().toString()));
     }
 
-    @ExceptionHandler(ScheduleQuotaService.Failure.class)
-    public ResponseEntity<ApiResponse<Void>> quotaError(ScheduleQuotaService.Failure ex) {
-        return ResponseEntity.status(ex.status).body(
-                new ApiResponse<>(ex.code, ex.getMessage(), null, UUID.randomUUID().toString()));
+    @ExceptionHandler(BizException.class)
+    public ResponseEntity<ApiResponse<Void>> quotaError(BizException ex) {
+        var errorCode = ex.errorCode();
+        return ResponseEntity.status(errorCode.status()).body(
+                new ApiResponse<>(errorCode.code(), ex.getMessage(), null, UUID.randomUUID().toString()));
     }
 
     @ExceptionHandler(InterviewService.Failure.class)
