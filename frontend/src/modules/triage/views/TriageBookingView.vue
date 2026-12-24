@@ -371,6 +371,9 @@ async function changeVisitDate(date: string) {
 
 async function loadDoctors() {
   if (!pendingDepartmentId.value || !visitDate.value) return
+  // 重新加载排班（换科室/换日期/重选日期）都意味着患者重新挑选号源，
+  // 旧幂等键随之上一次挂号意图一并作废。
+  bookingKey = ''
   docLoading.value = true
   docError.value = ''
   try {
@@ -389,6 +392,9 @@ async function loadDoctors() {
 }
 
 function chooseDoctor(match: DoctorMatch) {
+  // 重新选择场次 = 新的挂号意图，废弃旧幂等键，避免与上次失败请求冲突；
+  // 仅"失败后不换号源原地重试"才复用同一个键。
+  bookingKey = ''
   chosen.value = { ...match, departmentName: pendingDepartmentName.value }
   bookingError.value = ''
   step.value = 2
