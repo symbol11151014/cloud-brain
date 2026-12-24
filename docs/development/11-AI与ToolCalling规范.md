@@ -11,7 +11,7 @@
 | 提供方 / 工具 | 输入 | 成功结果 | 约束 |
 |---|---|---|---|
 | 一组 queryAvailableDoctors | departmentId、visitDate | DoctorMatch[] | 只取有余号排班，空集合提示换日期 |
-| 一组 createRegistration | sessionId、scheduleId | RegistrationDTO | 患者确认，校验会话归属、日期和余号 |
+| 一组 createRegistration | scheduleId、confirmed、sessionId（直接挂号省略） | RegistrationDTO | 患者明确确认后校验日期和余号；导诊挂号须校验本人会话，不得自动改为直接挂号 |
 | 二组 searchDrugKnowledge | keyword | DrugDTO[] | 未命中不生成虚构药品 |
 | 二组 checkDrugInteraction | encounterId、diagnosisId、items | SafetyResult | 结合过敏史、已用药和新方案，未知信息标为 UNKNOWN |
 | 二组 savePrescription | prescriptionId、version | PrescriptionDTO | 接诊医生确认当前版本，服务端重新执行安全检查，只有 PASS 可提交 |

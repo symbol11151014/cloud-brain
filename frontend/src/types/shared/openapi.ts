@@ -335,7 +335,7 @@ export interface paths {
         put?: never;
         /**
          * 智能挂号
-         * @description 患者｜患者确认后调用createRegistration，原子扣号并生成WAITING就诊
+         * @description 患者｜直接挂号省略 sessionId；导诊后挂号传入本人会话编号，校验失败不得转为直接挂号。患者确认后调用 createRegistration，原子扣号并生成 WAITING 就诊。
          */
         post: operations["registerPatient"];
         delete?: never;
@@ -1396,10 +1396,10 @@ export interface components {
         /** @description 挂号确认 */
         BookingRequest: {
             /**
-             * @description 会话编号
+             * @description 导诊后挂号传本人会话编号，直接挂号省略此字段，不传 null 或空串
              * @example 701
              */
-            sessionId: string;
+            sessionId?: string;
             /**
              * @description 排班编号
              * @example 401

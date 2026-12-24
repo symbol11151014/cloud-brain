@@ -22,6 +22,17 @@ assert(!JSON.stringify(spec).includes('undefined'), '接口存在未定义值')
 const api = await SwaggerParser.validate(structuredClone(spec))
 const ajv = new Ajv({ strict: false })
 addFormats(ajv)
+const acceptsBooking = ajv.compile(api.paths['/triage/registrations'].post.requestBody.content['application/json'].schema)
+const direct = { scheduleId: '401', confirmed: true }
+assert(acceptsBooking(direct), '直接挂号应允许省略 sessionId')
+assert(acceptsBooking({ ...direct, sessionId: '701' }), '导诊挂号应接受会话编号')
+for (const sessionId of [null, '', '0']) {
+  assert(!acceptsBooking({ ...direct, sessionId }), '无效会话编号不得视为直接挂号')
+}
+assert(!acceptsBooking({ confirmed: true }), '挂号必须选择排班')
+assert(!acceptsBooking({ scheduleId: '401' }), '挂号不得省略确认')
+assert(!acceptsBooking({ ...direct, confirmed: false }), '未确认不得挂号')
+
 const ids = new Set()
 const groups = spec.tags.map(() => [])
 const pretty = x => '\n```json\n' + JSON.stringify(x, null, 2) + '\n```\n'
