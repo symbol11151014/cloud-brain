@@ -1,3 +1,4 @@
+/* 样式由病历页面按作用域引入，颜色和间距只用于本工作台。 */
 .emr { color:#203a49; font:15px/1.65 "Microsoft YaHei",system-ui,sans-serif; min-height:100vh; margin:-8px; background:#f1f6f7; padding:28px max(4vw,calc(50vw - 590px)); }
 .emr * { box-sizing:border-box }
 header,.brand,form,.actions,.line,nav,.confirm { display:flex; align-items:center; gap:12px }
@@ -11,6 +12,7 @@ h3,.actions,.line,.confirm { margin-top:16px }
 p { margin-bottom:12px }
 .banner { position:sticky; top:8px; background:#dcf4eb; color:#085744; padding:12px 18px; border-radius:10px; z-index:2 }
 .error { background:#ffeddf; color:#922d18 }
+/* 左栏固定展示患者信息，右栏允许缩小，避免长内容把整个页面撑宽。 */
 .layout { display:grid; grid-template-columns:260px minmax(0,1fr); gap:22px }
 section,nav { background:white; padding:22px; border:1px solid #dce8ec; border-radius:14px; margin-bottom:16px; overflow-wrap:anywhere }
 nav { justify-content:space-between; flex-wrap:wrap; color:#627884; font-size:14px; padding-block:14px }
@@ -31,9 +33,11 @@ input[type=checkbox] { width:18px; height:18px; accent-color:#116e65; margin:0 }
 .row { width:100%; text-align:left; margin-top:6px; white-space:normal }
 .actions { justify-content:flex-end; flex-wrap:wrap }
 .large { min-height:245px }
+/* 保留诊疗原文的分行，同时允许过长的文字在卡片内换行。 */
 pre { white-space:pre-wrap; font:inherit; background:#f5f9fa; padding:16px; border-radius:8px }
 .close { float:right }
 .blank { padding:70px 24px; text-align:center; color:#58717e }
+/* 窄屏将左右栏和双列表单改为上下排列，减少横向滚动。 */
 @media(max-width:800px) {
   .layout,.grid { grid-template-columns:1fr }
   .layout { gap:0 }
@@ -41,4 +45,35 @@ pre { white-space:pre-wrap; font:inherit; background:#f5f9fa; padding:16px; bord
   form { width:100% }
   nav,.line { gap:6px; font-size:12px }
   .line input { padding:8px 4px }
+}
+/* 仅在医生载入就诊后展开第三栏；辅助工具不会挡住正文。 */
+.emr { padding:24px max(2vw,calc(50vw - 760px));background:linear-gradient(#e1eeed,#f4f7f9 420px) }
+.layout.wide { grid-template-columns:minmax(215px,1fr) minmax(460px,2.6fr) minmax(245px,1.15fr); gap:18px }
+aside,article,section { min-width:0; overflow-wrap:anywhere }
+aside input,aside select { margin-bottom:8px; font-size:14px }
+.event,.suggest { border-left:3px solid #adcdc8; padding:6px 0 6px 12px; margin:14px 0 }
+.event button,.suggest button { font-size:13px; white-space:normal }
+.event summary { cursor:pointer;color:#526977;font-size:13px }
+.suggest pre,.event pre,.restore pre { font-size:14px;padding:10px;margin:6px 0;max-height:250px;overflow:auto }
+.after,.TIP { background:#e3f6ec }
+.BLOCK { background:#ffeae5; color:#922d18 }
+.RISK,.restore { background:#fff6e2;color:#784712 }
+.restore input {display:inline-block}
+.dock { position:sticky;bottom:8px;z-index:1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;box-shadow:0 5px 28px #164b5520 }
+.dock .actions { margin:0 }
+button:focus-visible,summary:focus-visible {outline:3px solid #47a99a}
+@media(min-width:1150px){.tools { position:sticky;top:16px;align-self:start;max-height:95vh;overflow:auto }}
+@media(max-width:1149px){.layout.wide{grid-template-columns:230px minmax(0,1fr)} .tools {grid-column:2} }
+@media(max-width:800px){.layout.wide{grid-template-columns:minmax(0,1fr)}.tools{grid-column:auto}.dock{bottom:0}.actions{gap:5px}button{white-space:normal}}
+.demo { display:inline-block;background:#fff7db;color:#82550d;padding:3px 9px;border-radius:6px;margin-left:8px }
+.mobile,.shade { display:none }
+textarea { scroll-margin-block:120px }
+@media(max-width:1149px){
+  .mobile {display:flex;gap:8px;margin-bottom:12px}
+  .layout.wide {grid-template-columns:minmax(0,1fr)}
+  .side {display:none}
+  .side.opened {display:block;position:fixed;inset:0 auto 0 0;width:min(90vw,390px);padding:16px;background:#edf5f4;overflow:auto;z-index:5}
+  .tools.opened {left:auto;right:0}
+  .shade {display:block;position:fixed;inset:0;background:#122d4280;z-index:4}
+  .identity {width:100%;margin:10px 0}
 }

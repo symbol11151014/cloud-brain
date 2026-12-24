@@ -76,6 +76,7 @@ public final class ArchivePdf {
         y=234;
     }
 
+    /** 将本页的灰度像素压缩后保存，下一页可以重新使用绘图流程。 */
     private void finishPage() throws IOException {
         g.dispose();
         var out=new ByteArrayOutputStream();
@@ -85,6 +86,7 @@ public final class ArchivePdf {
         pages.add(out.toByteArray());
     }
 
+    /** 正文超出页脚上方的可用空间时先换页。标题还会预留首行正文的高度。 */
     private void room(int height) throws IOException {
         if (y+height>END) {
             finishPage();
@@ -105,6 +107,7 @@ public final class ArchivePdf {
         y+=56;
     }
 
+    /** 中英文宽度不同，按字体实际宽度折行。按 Unicode 码点前进，避免拆开一个字符。 */
     private void line(String value) throws IOException {
         for (String row:value.replace("\t","    ").split("\\R",-1)) {
             int start=0;
@@ -129,6 +132,7 @@ public final class ArchivePdf {
         out.writeBytes(value.getBytes(StandardCharsets.US_ASCII));
     }
 
+    /** 写入页面、图像和索引。索引记录每个对象的字节位置，阅读器据此定位指定页面。 */
     private byte[] bytes() {
         var out=new ByteArrayOutputStream();
         var offsets=new ArrayList<Integer>();

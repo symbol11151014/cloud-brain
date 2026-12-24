@@ -17,6 +17,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.*;
 import java.time.*;
 
+/** 只读写三组的 emr 表。其他模块的诊断、处方通过查询接口取得，再保存为当时的快照。 */
 @Repository
 @Profile({"mysql","prod","record-test"})
 public class RecordMapper {
@@ -33,7 +34,7 @@ public class RecordMapper {
         catch (JsonProcessingException e) { throw new IllegalStateException("病历序列化失败", e); }
     }
 
-    private <T> T decode(String value, Class<T> type) {
+    public <T> T decode(String value, Class<T> type) {
         if (value == null) return null;
         try { return json.readValue(value, type); }
         catch (JsonProcessingException e) { throw new IllegalStateException("病历读取失败", e); }
@@ -57,6 +58,7 @@ public class RecordMapper {
         return value == null ? null : List.of(decode(value, String[].class));
     }
 
+    /** 患者没有健康档案时返回未知项。空数组表示医生已核实没有相关记录，两者含义不同。 */
     public HealthProfileDTO profile(long patient) {
         return db.query("SELECT * FROM emr_health_profile WHERE patient_id=?",
                 (r,n) -> new HealthProfileDTO(patient, r.getString("past_history"),
@@ -64,6 +66,7 @@ public class RecordMapper {
                 .stream().findFirst().orElse(new HealthProfileDTO(patient,null,null,null));
     }
 
+    /** 先创建流程，再按执行顺序给每一步编号。页面重新打开时可按编号还原顺序。 */
     public WorkflowResult create(WorkflowRequest req, List<String> actions) {
         long id = insert("INSERT INTO emr_workflow(encounter_id,intent,rule_code,status) VALUES(?,?,?,'READY')",
                 req.encounterId(),req.intent(),req.ruleCode());
@@ -84,6 +87,7 @@ public class RecordMapper {
         return db.queryForObject("SELECT intent FROM emr_workflow WHERE id=?",String.class,id);
     }
 
+    /** 用带状态条件的更新争取执行权。只有第一个把 READY 改为 RUNNING 的请求能继续。 */
     public boolean start(long id,String key) {
         if (db.update("UPDATE emr_workflow SET execute_key=?,status='RUNNING' WHERE id=? AND status='READY'",key,id)==1)
             return true;
@@ -108,6 +112,7 @@ public class RecordMapper {
         return new NoteResult(id,visit,text);
     }
 
+    /** 同时核对原文所属就诊和处方集合，防止将其他就诊或旧处方的内容带入草稿。 */
     public String noteText(DraftRequest req) {
         return one("SELECT * FROM emr_note WHERE id=? AND encounter_id=?", (r,n) -> {
             var ids = List.of(decode(r.getString("prescription_ids"),Long[].class));
@@ -123,6 +128,7 @@ public class RecordMapper {
                 time==null ? null : time.atOffset(ZoneOffset.ofHours(8)));
     }
 
+    /** 草稿读当前字段，归档后读固定快照，后续资料变化不影响历史病历。 */
     public RecordResult detail(long id) {
         return one("SELECT r.*,a.snapshot FROM emr_record r LEFT JOIN emr_archive a ON a.record_id=r.id WHERE r.id=?",
                 (r,n) -> {
@@ -140,6 +146,7 @@ public class RecordMapper {
                 Integer.class,encounter)>0;
     }
 
+    /** 初稿、医生修订和归档分别存放在三张表里，合并后按版本号排序供页面对比。 */
     public List<Revision> revisions(long id) {
         return db.query("""
                 SELECT draft_response,created_at FROM emr_record WHERE id=? AND draft_response IS NOT NULL
@@ -165,6 +172,7 @@ public class RecordMapper {
                 this::summary,patient);
     }
 
+    /** 列表与总数共用相同筛选条件。医生范围由服务层传入，患者查询则限定本人及归档状态。 */
     public PageResult<MedicalRecordSummaryDTO> page(long patient, Long doctor, Long visit, RecordStatus status,
                                                      int page,int size) {
         var args = new ArrayList<Object>();
@@ -181,6 +189,7 @@ public class RecordMapper {
         return new PageResult<>(rows,total,page,size);
     }
 
+    /** 同一个键只能代表一次操作。请求内容相同才返回当时的响应，内容不一致返回冲突。 */
     public Optional<RecordResult> replay(boolean archive,String key,String hash) {
         String sql = archive ? "SELECT archive_hash,snapshot FROM emr_archive WHERE archive_key=?" :
                 "SELECT draft_hash,draft_response FROM emr_record WHERE draft_key=?";
@@ -203,6 +212,7 @@ public class RecordMapper {
         return result;
     }
 
+    /** 版本匹配才更新，保存成功后同一事务写入修订历史，避免更新成功却丢失历史。 */
     public RecordResult edit(long id,EditRequest req,List<DiagnosisDTO> dx,List<PrescriptionDTO> rx) {
         int changed = db.update("""
                 UPDATE emr_record SET clinical_info=?,assessment=?,diagnoses=?,prescriptions=?,version=version+1
@@ -215,6 +225,7 @@ public class RecordMapper {
         return result;
     }
 
+    /** 在同一个事务内锁定草稿并保存最终快照。两处使用同一归档时间和新版本号。 */
     public RecordResult archive(RecordResult draft,long operator,String key,String hash) {
         var s = draft.summary();
         var time = OffsetDateTime.now(ZoneOffset.ofHours(8)).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);

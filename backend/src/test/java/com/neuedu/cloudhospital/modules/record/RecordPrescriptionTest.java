@@ -30,7 +30,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 /** 独立联调库，导入两组建表脚本及虚构的 002 数据。两组的查询服务均使用真实实现。 */
-@SpringBootTest(properties="hospital.ai.mode=mock")
+@SpringBootTest(properties={"RECORD_AI_MODE=mock","hospital.ai.mode=mock"})
 @ActiveProfiles("mysql")
 @AutoConfigureMockMvc(addFilters=false)
 @Transactional
@@ -80,6 +80,7 @@ class RecordPrescriptionTest {
     }
     @AfterEach void clear() { SecurityContextHolder.clearContext(); }
 
+    /** 同时检查 HTTP 状态和响应里的业务码，避免只凭请求成功就判定业务成功。 */
     JsonNode call(MockHttpServletRequestBuilder request,Object body,int expected) throws Exception {
         if(body!=null) request.contentType("application/json").content(json.writeValueAsBytes(body));
         var response=mvc.perform(request.header("Idempotency-Key",UUID.randomUUID().toString())).andReturn().getResponse();
@@ -91,6 +92,7 @@ class RecordPrescriptionTest {
     JsonNode ok(MockHttpServletRequestBuilder request,Object body) throws Exception {
         return call(request,body,200).get("data");
     }
+    /** 按真实页面调用顺序建档，编号均从上一步接口响应取得。 */
     String draft(String dx,List<String> ids) throws Exception {
         var flow=ok(post(EMR+"/workflows"),Map.of("encounterId","601","ruleCode","STANDARD")).get("workflowId").asText();
         assertThat(ok(post(EMR+"/workflows/"+flow+"/execute"),null).get("status").asText()).isEqualTo("SUCCEEDED");
@@ -106,6 +108,7 @@ class RecordPrescriptionTest {
         assertThat(prescriptions.hasDrafts(601L)).isTrue();
         return rx.get("prescriptionId").asText();
     }
+    /** 模拟医生补全处方，模型只提供虚构复核结果与工具参数，实际保存仍通过二组接口。 */
     void confirm(String id) throws Exception {
         String path=RX+"/"+id;
         var item=(com.fasterxml.jackson.databind.node.ObjectNode)ok(get(path),null).at("/items/0");
@@ -123,6 +126,7 @@ class RecordPrescriptionTest {
         assertThat(page.at("/records/0/items/0/quantity").isTextual()).isTrue();
     }
 
+    /** 从二组的确认诊断开始，经过处方复核、确认和病历归档，最后用历史列表及详情核对快照。 */
     @Test void confirmedPrescriptionAndArchiveRoundTrip() throws Exception {
         assertThat(ok(get(EMR+"/health-profiles/101"),null)).isEqualTo(json.valueToTree(profiles.getHealthProfile(101L)));
         var dx=ok(post(RX+"/diagnoses"),diagnosis).get("diagnosisId").asText();
@@ -131,6 +135,7 @@ class RecordPrescriptionTest {
         var id=createRx(dx);
         confirm(id);
         String path=draft(dx,List.of(id));
+        review(path,1);
         var saved=ok(post(path+"/archive"),Map.of("version",1,"confirmed",true));
         assertThat(records.isArchived(601L)).isTrue();
         assertThat(records.listArchived(101L)).hasSize(1);
@@ -143,6 +148,7 @@ class RecordPrescriptionTest {
         call(post(RX+"/diagnoses"),diagnosis,409);
     }
 
+    /** 先验证未处理草稿会拦截归档，再验证处方已确认后旧病历仍须保存新版本。 */
     @Test void unfinishedThenChangedPrescriptionRequiresNewReview() throws Exception {
         var dx=ok(post(RX+"/diagnoses"),diagnosis).get("diagnosisId").asText();
         String path=draft(dx,List.of());
@@ -153,10 +159,12 @@ class RecordPrescriptionTest {
         assertThat(call(post(path+"/archive"),archive,409).path("message").asText()).contains("处方已变化");
         assertThat(records.isArchived(601L)).isFalse();
         ok(put(path),Map.of("clinicalInfo",clinical,"prescriptionIds",List.of(id),"assessment","已核对模拟处方","version",1));
+        review(path,2);
         ok(post(path+"/archive"),Map.of("version",2,"confirmed",true));
         assertThat(records.isArchived(601L)).isTrue();
     }
 
+    /** 即使没有开药，新增诊断也会改变病历的审核依据。 */
     @Test void addedDiagnosisWithoutPrescriptionMustBeReviewedAgain() throws Exception {
         var dx=ok(post(RX+"/diagnoses"),diagnosis).get("diagnosisId").asText();
         String path=draft(dx,List.of());
@@ -169,11 +177,13 @@ class RecordPrescriptionTest {
         var updated=ok(put(path),Map.of("clinicalInfo",clinical,"prescriptionIds",List.of(),
                 "assessment","核对两项模拟诊断","version",1));
         assertThat(updated.get("diagnoses").size()).isEqualTo(2);
+        review(path,2);
         var archived=ok(post(path+"/archive"),Map.of("version",2,"confirmed",true));
         assertThat(archived.get("prescriptions").size()).isZero();
         assertThat(archived.get("diagnoses")).isEqualTo(updated.get("diagnoses"));
     }
 
+    /** 虚构患者 102 没有提供过敏史，处方复核应返回未知，不应调用模型猜测。 */
     @Test void unknownProfileIsNotTreatedAsEmptyByPrescriptionReview() throws Exception {
         var e=new EncounterDTO(601L,102L,201L,301L,501L,EncounterStatus.IN_PROGRESS);
         when(visits.getEncounter(601L)).thenReturn(e);
@@ -185,5 +195,13 @@ class RecordPrescriptionTest {
         var review=ok(post(RX+"/"+id+"/ai-review"),Map.of("version",1,"clinical",clinical));
         assertThat(review.get("decision").asText()).isEqualTo("UNKNOWN");
         verifyNoInteractions(model);
+    }
+
+    private void review(String path,int version) throws Exception {
+        var batch=ok(post(path+"/inspection?version="+version),null);
+        var reasons=new HashMap<String,String>();
+        for(int i=0;i<batch.get("issues").size();i++) reasons.put(""+i,"模拟医生逐项确认");
+        var decision=Map.of("version",version,"batch",batch.get("batch"),"reasons",reasons);
+        ok(post(path+"/reviews"),decision);
     }
 }

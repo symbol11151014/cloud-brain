@@ -27,8 +27,9 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties={"hospital.ai.mode=mock","spring.datasource.url=${DB_URL}",
+@SpringBootTest(properties={"RECORD_AI_MODE=mock","hospital.ai.mode=mock","spring.datasource.url=${DB_URL}",
         "spring.datasource.username=${DB_USERNAME}","spring.datasource.password=${DB_PASSWORD}"})
+/** 使用真实病历表和模拟的跨组服务。每个用例跑完回滚，避免前一个用例占用就诊编号。 */
 @ActiveProfiles("record-test")
 @AutoConfigureMockMvc(addFilters=false)
 @EnabledIfEnvironmentVariable(named="T43_TEST", matches="true")
@@ -84,6 +85,7 @@ class RecordIntegrationTest {
         return post(ROOT+path).header("Idempotency-Key","test-"+path).content(body);
     }
 
+    /** 从流程、原文、提取一直走到建档，并验证同一幂等键不能用于不同内容。 */
     private String draft() throws Exception {
         var w=call(send("/workflows","{\"encounterId\":\"601\",\"intent\":\"复诊\"}"),200).get("data");
         String flow="/workflows/"+w.get("workflowId").asText();
@@ -104,6 +106,7 @@ class RecordIntegrationTest {
         return "/"+result.at("/summary/recordId").asText();
     }
 
+    /** 直接挂号没有摘要。完成就诊若被处方草稿拦住，重试时应保留已有归档。 */
     @Test
     void directVisitCanRetryCompletionWithoutRearchiving() throws Exception {
         var demo=new RecordDemoTest.Fixtures(encounters,diagnoses,prescriptions,queries);
@@ -113,6 +116,7 @@ class RecordIntegrationTest {
         verify(triage,atLeastOnce()).findSummary(601L);
         assertThat(queries.isArchived(601L)).isFalse();
         assertThat(demo.complete(601L,key)).isInstanceOf(org.springframework.http.ResponseEntity.class);
+        review(path,1);
         call(send(path+"/archive",CONFIRM),200);
         when(prescriptions.hasDrafts(601L)).thenReturn(true);
         var conflict=(org.springframework.http.ResponseEntity<?>)demo.complete(601L,key);
@@ -127,6 +131,7 @@ class RecordIntegrationTest {
         assertThat(queries.listArchived(101L)).hasSize(1);
     }
 
+    /** 没有处方也能归档，但仍需排除未处理的处方草稿，并核对患者本人权限。 */
     @Test
     void noPrescriptionArchiveAndPatientPermissions() throws Exception {
         assertThat(call(get(ROOT+"/health-profiles/101"),200).at("/data/allergies").isArray()).isTrue();
@@ -136,6 +141,7 @@ class RecordIntegrationTest {
         call(send(action,CONFIRM),409);
         assertThat(queries.isArchived(601L)).isFalse();
         when(prescriptions.hasDrafts(601L)).thenReturn(false);
+        review(path,1);
         var first=call(send(action,CONFIRM),200).get("data");
         assertThat(first.at("/summary/status").asText()).isEqualTo("ARCHIVED");
         assertThat(call(send(action,CONFIRM),200).get("data")).isEqualTo(first);
@@ -149,6 +155,7 @@ class RecordIntegrationTest {
         call(get(ROOT+path),403);
     }
 
+    /** 模拟二组在审核期间新增诊断。旧稿必须重新保存和核对，再按新版本归档。 */
     @Test
     void diagnosisChangeRequiresNewReview() throws Exception {
         String path=draft();
@@ -162,10 +169,12 @@ class RecordIntegrationTest {
         assertThat(saved.at("/data/assessment").asText()).isEqualTo("保留医生手写意见");
         call(put(ROOT+path).content(body),409);
         call(send(path+"/archive",CONFIRM),409);
+        review(path,2);
         call(send(path+"/archive",CONFIRM.replace("1","2")),200);
         assertThat(queries.isArchived(601L)).isTrue();
     }
 
+    /** 处方发生变化后，旧处方清单不能继续用于归档。 */
     @Test
     void changedPrescriptionCannotBeArchived() throws Exception {
         String path=draft();
@@ -179,11 +188,13 @@ class RecordIntegrationTest {
         String edit=json.writeValueAsString(Map.of("clinicalInfo",json.readTree(INFO),"version",1,
                 "assessment","医生已重新核对处方","prescriptionIds",List.of("1001")));
         call(put(ROOT+path).content(edit),200);
+        review(path,2);
         var result=call(send(path+"/archive",CONFIRM.replace("1","2")),200);
         assertThat(result.at("/data/prescriptions/0/items/0/quantity").asText()).isEqualTo("2.00");
         call(put(ROOT+path).content(edit),409);
     }
 
+    /** 检查旧版本质检请求被拒绝，且医生可以看到初稿、两次修订与归档结果。 */
     @Test
     void qualityAndComparisonRespectSavedVersions() throws Exception {
         String path=draft();
@@ -197,6 +208,7 @@ class RecordIntegrationTest {
             call(put(ROOT+path).content(body),200);
         }
         call(post(ROOT+path+"/quality?version=1"),409);
+        review(path,3);
         call(send(path+"/archive",CONFIRM.replace("1","3")),200);
         var history=call(get(ROOT+path+"/revisions"),200).get("data");
         assertThat(history.size()).isEqualTo(4);
@@ -209,6 +221,7 @@ class RecordIntegrationTest {
         call(post(ROOT+path+"/quality?version=4"),403);
     }
 
+    /** 历史摘要排除本次就诊和未归档内容，患者账号不能调用医生摘要接口。 */
     @Test
     void digestOnlyIncludesOtherAuthorizedArchivedVisits() throws Exception {
         var next=new EncounterDTO(602L,101L,201L,301L,502L,EncounterStatus.IN_PROGRESS);
@@ -216,6 +229,7 @@ class RecordIntegrationTest {
         String path=draft();
         String endpoint=ROOT+"/encounters/602/history-digest";
         assertThat(call(post(endpoint),200).at("/data/sources").size()).isZero();
+        review(path,1);
         call(send(path+"/archive",CONFIRM),200);
         var digest=call(post(endpoint),200).get("data");
         assertThat(digest.at("/sources/0/encounterId").asText()).isEqualTo("601");
@@ -225,12 +239,14 @@ class RecordIntegrationTest {
         call(post(endpoint),403);
     }
 
+    /** 用多行虚构文本触发分页，同时验证下载权限和禁止缓存的响应头。 */
     @Test
     void ownerCanDownloadPaginatedArchiveOnly() throws Exception {
         String path=draft();
         String body=json.writeValueAsString(Map.of("clinicalInfo",json.readTree(INFO),"version",1,
                 "assessment","演示记录，医生已核对本次诊疗情况。\n".repeat(44)+"测试记录结束","prescriptionIds",List.of()));
         call(put(ROOT+path).content(body),200);
+        review(path,2);
         call(send(path+"/archive",CONFIRM.replace("1","2")),200);
         login(new CurrentUserDTO(3L,Role.PATIENT,101L,null));
         byte[] bytes=mvc.perform(get(ROOT+path+"/pdf")).andExpect(status().isOk())
@@ -242,6 +258,7 @@ class RecordIntegrationTest {
         call(get(ROOT+path+"/pdf"),403);
     }
 
+    /** 缺字段、缺幂等键和身份不符应被分别拦截。 */
     @Test
     void rejectsMissingDataAndUntrustedIdentity() throws Exception {
         call(send("/workflows","{\"encounterId\":\"601\"}"),422);
@@ -251,5 +268,67 @@ class RecordIntegrationTest {
         call(send("/workflows","{\"encounterId\":\"601\",\"ruleCode\":\"STANDARD\"}"),403);
         SecurityContextHolder.clearContext();
         call(get(ROOT+"/health-profiles/101"),401);
+    }
+
+    private void review(String path,int version) throws Exception {
+        var batch=call(post(ROOT+path+"/inspection?version="+version),200).get("data");
+        var reasons=new HashMap<String,String>();
+        for(int i=0;i<batch.get("issues").size();i++) reasons.put(""+i,"模拟医生逐项确认");
+        var decision=Map.of("version",version,"batch",batch.get("batch"),"reasons",reasons);
+        call(send(path+"/reviews",json.writeValueAsString(decision)),200);
+    }
+
+    private static final String VISIT=ROOT+"/encounters/601";
+    private MockHttpServletRequestBuilder saveCopy(int revision,int version,String key) throws Exception {
+        var body=Map.of("expectedRevision",revision,"baseVersion",version,"content",Map.of(
+                "clinicalInfo",json.readTree(INFO),"assessment","医生手写核对","references",List.of(),"accepted",List.of("presentIllness")));
+        return put(VISIT+"/working-copy").header("Idempotency-Key",key).content(json.writeValueAsBytes(body));
+    }
+
+    @Test void temporaryWritesCannotOverwriteOrRevive() throws Exception {
+        var initial=call(get(VISIT+"/working-copy"),200).get("data");
+        String digest=initial.at("/source/digest").asText();
+        for(int i=0;i<5;i++) assertThat(call(saveCopy(i,0,"save"+i),200).get("data").asInt()).isEqualTo(i+1);
+        call(saveCopy(4,0,"save4"),200);
+        call(saveCopy(4,0,"stale"),409);
+        call(saveCopy(5,0,"save4"),409);
+        var pending=call(get(VISIT+"/working-copy"),200).get("data");
+        assertThat(pending.get("baseVersion").asInt()).isZero();
+        assertThat(pending.at("/copy/content/assessment").asText()).isEqualTo("医生手写核对");
+        var payload=json.writeValueAsString(Map.of("expectedRevision",5,"baseVersion",0,"sourceDigest",digest));
+        var result=call(send("/encounters/601/commit",payload),200).get("data");
+        assertThat(call(send("/encounters/601/commit",payload),200).get("data")).isEqualTo(result);
+        String path="/"+result.at("/record/summary/recordId").asText();
+        call(send(path+"/archive",CONFIRM),409);
+        review(path,1);
+        call(saveCopy(6,1,"window2"),200);
+        call(send(path+"/archive",CONFIRM),409);
+        call(delete(VISIT+"/working-copy?expectedRevision=7").header("Idempotency-Key","drop"),200);
+        call(saveCopy(7,1,"late"),409);
+        call(send(path+"/archive",CONFIRM),200);
+        call(saveCopy(8,1,"revive"),409);
+        var events=call(get(VISIT+"/audit-events?action=病历归档&result=OK"),200).get("data");
+        assertThat(events.size()).isOne();
+        assertThat(call(get(VISIT+"/audit-events?action=病历归档&result=FAILED"),200).get("data").size()).isEqualTo(2);
+        assertThat(events.toString()).doesNotContain("医生手写核对");
+        login(new CurrentUserDTO(3L,Role.PATIENT,101L,null));
+        call(get(VISIT+"/audit-events"),403);
+        call(get(VISIT+"/working-copy"),403);
+    }
+
+    @Test void manualReviewNeedsReasonAndCurrentSources() throws Exception {
+        String path=draft();
+        var report=call(post(ROOT+path+"/inspection?version=1&manual=true"),200).get("data");
+        assertThat(report.get("mode").asText()).isEqualTo("MANUAL");
+        var reasons=new HashMap<String,String>();
+        var body=Map.of("batch",report.get("batch"),"version",1,"reasons",reasons);
+        call(send(path+"/reviews",json.writeValueAsString(body)),422);
+        for(int i=0;i<report.get("issues").size();i++) reasons.put(""+i,"测试接管");
+        call(send(path+"/reviews",json.writeValueAsString(body)),200);
+        when(prescriptions.hasDrafts(601L)).thenReturn(true);
+        call(send(path+"/archive",CONFIRM),409);
+        when(prescriptions.hasDrafts(601L)).thenReturn(false);
+        call(send(path+"/archive",CONFIRM),200);
+        assertThat(call(get(VISIT+"/history"),200).get("data").size()).isZero();
     }
 }

@@ -3,10 +3,12 @@ import { computed, ref } from 'vue'
 import type { Revision, S } from '../api/records'
 
 const props = defineProps<{ versions: Revision[] }>()
+// 默认比较最早和最新的可用版本。下拉框使用数组下标，显示时使用真实版本号。
 const left = ref(0)
 const right = ref(props.versions.length - 1)
 const changesOnly = ref(true)
 
+// 把体征、诊断和处方转换成便于逐项阅读的文本，保留原始快照。
 function fields(r: S['RecordResult']): Record<string, string> {
   const c = r.clinicalInfo
   return {
@@ -22,6 +24,7 @@ function fields(r: S['RecordResult']): Record<string, string> {
     状态: r.summary.status === 'ARCHIVED' ? '已归档' : '草稿',
   }
 }
+// 先标记差异，再按勾选状态过滤，切换显示时无需重新请求。
 const rows = computed(() => {
   const before = fields(props.versions[left.value].snapshot)
   const after = fields(props.versions[right.value].snapshot)
@@ -30,6 +33,7 @@ const rows = computed(() => {
   }))
 })
 const count = computed(() => rows.value.filter(r => r.changed).length)
+// 旧库可能缺少中间修订，用实际版本号和保存时间区分初稿、修订稿与归档稿。
 function label(r: Revision) {
   const s = r.snapshot.summary
   const stage = s.version === 1 ? '初稿' : s.status === 'ARCHIVED' ? '归档' : '修订'
