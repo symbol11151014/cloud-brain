@@ -10,6 +10,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.neuedu.cloudhospital.common.exception.BizException;
+import com.neuedu.cloudhospital.common.exception.ErrorCode;
 import com.neuedu.cloudhospital.modules.base.service.ScheduleQuotaService;
 import com.neuedu.cloudhospital.modules.triage.mapper.RegistrationStore;
 import com.neuedu.cloudhospital.shared.api.DoctorQueryApi;
@@ -128,6 +130,29 @@ class RegistrationServiceTest {
         assertThatThrownBy(() -> service.create("401", null, true, "full-key"))
                 .isInstanceOf(com.neuedu.cloudhospital.common.exception.BizException.class);
 
+        verify(store, never()).nextQueueNumber(anyLong());
+        verify(store, never()).insertRegistration(
+                anyLong(), anyLong(), anyLong(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void expiredScheduleIsRejectedByQuotaServiceWithoutCreatingRegistrationOrEncounter() {
+        when(store.schedule(SCHEDULE_ID)).thenReturn(Optional.of(new RegistrationStore.ScheduleSnapshot(
+                SCHEDULE_ID, 201L, 301L, LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1))));
+        org.mockito.Mockito.doThrow(BizException.unprocessable("该排班时段已截止"))
+                .when(quota).reserve(SCHEDULE_ID);
+
+        assertThatThrownBy(() -> service.create("401", null, true, "expired-key"))
+                .isInstanceOf(BizException.class)
+                .satisfies(ex -> {
+                    var error = ((BizException) ex).errorCode();
+                    assertThat(error).isEqualTo(ErrorCode.UNPROCESSABLE);
+                    assertThat(error.status().value()).isEqualTo(422);
+                    assertThat(error.code()).isEqualTo(10022);
+                });
+
+        verify(quota).reserve(SCHEDULE_ID);
         verify(store, never()).nextQueueNumber(anyLong());
         verify(store, never()).insertRegistration(
                 anyLong(), anyLong(), anyLong(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt());
