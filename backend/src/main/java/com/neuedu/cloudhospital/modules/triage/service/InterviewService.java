@@ -116,10 +116,20 @@ public class InterviewService {
 
     public PageResult<Message> history(long id, int page, int size) {
         authorize(id, false);
+        validatePage(page, size);
+        return store.page(id, page, size);
+    }
+
+    public PageResult<InterviewStore.SessionHistoryItem> sessions(int page, int size) {
+        long owner = patient();
+        validatePage(page, size);
+        return store.sessions(owner, page, size);
+    }
+
+    private static void validatePage(int page, int size) {
         if (page < 1 || size < 1 || size > 100) {
             throw new Failure(400, 10001, "分页参数无效");
         }
-        return store.page(id, page, size);
     }
 
     public TriageSummaryDTO summary(long id) {

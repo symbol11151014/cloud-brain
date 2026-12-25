@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.neuedu.cloudhospital.common.exception.BizException;
 import com.neuedu.cloudhospital.common.exception.ErrorCode;
+import com.neuedu.cloudhospital.common.util.PageQuery;
 import com.neuedu.cloudhospital.modules.base.dto.BaseCommands;
 import com.neuedu.cloudhospital.modules.base.entity.BaseDoctor;
 import com.neuedu.cloudhospital.modules.base.entity.BaseSchedule;
@@ -17,6 +18,7 @@ import com.neuedu.cloudhospital.modules.base.mapper.BaseScheduleMapper;
 import com.neuedu.cloudhospital.modules.base.service.impl.ScheduleServiceImpl;
 import com.neuedu.cloudhospital.shared.enums.VisitSlot;
 import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -111,5 +113,50 @@ class ScheduleServiceImplTest {
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())
                 .isEqualTo(ErrorCode.PARAM_INVALID);
+    }
+
+    @Test
+    void pageHidesExpiredSlots() {
+        LocalDate today = LocalDate.now();
+        LocalDate yesterday = today.minusDays(1);
+        BaseSchedule expired = new BaseSchedule();
+        expired.setId(405L);
+        expired.setDoctorId(201L);
+        expired.setDepartmentId(301L);
+        expired.setVisitDate(yesterday);
+        expired.setTimeSlot("MORNING");
+        expired.setQuota(10);
+        expired.setRemainingQuota(5);
+        BaseSchedule future = new BaseSchedule();
+        future.setId(401L);
+        future.setDoctorId(201L);
+        future.setDepartmentId(301L);
+        future.setVisitDate(today.plusDays(1));
+        future.setTimeSlot("MORNING");
+        future.setQuota(10);
+        future.setRemainingQuota(6);
+        when(scheduleMapper.selectList(any())).thenReturn(List.of(expired, future));
+
+        var page = service.page(today, 301L, null, new PageQuery(1, 20));
+
+        // 过期排班不出现在结果里，total 也按过滤后的数量统计
+        assertThat(page.total()).isEqualTo(1);
+        assertThat(page.records()).extracting(dto -> dto.scheduleId()).containsExactly(401L);
+    }
+
+    @Test
+    void listByDepartmentAndDateHidesExpiredSlots() {
+        LocalDate yesterday = LocalDate.now().minusDays(1);
+        BaseSchedule expired = new BaseSchedule();
+        expired.setId(407L);
+        expired.setDoctorId(205L);
+        expired.setDepartmentId(303L);
+        expired.setVisitDate(yesterday);
+        expired.setTimeSlot("MORNING");
+        expired.setQuota(6);
+        expired.setRemainingQuota(3);
+        when(scheduleMapper.selectList(any())).thenReturn(List.of(expired));
+
+        assertThat(service.listByDepartmentAndDate(303L, yesterday)).isEmpty();
     }
 }

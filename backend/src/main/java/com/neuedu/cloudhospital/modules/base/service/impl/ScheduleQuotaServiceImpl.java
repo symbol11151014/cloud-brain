@@ -4,6 +4,8 @@ import com.neuedu.cloudhospital.common.exception.BizException;
 import com.neuedu.cloudhospital.modules.base.entity.BaseSchedule;
 import com.neuedu.cloudhospital.modules.base.mapper.BaseScheduleMapper;
 import com.neuedu.cloudhospital.modules.base.service.ScheduleQuotaService;
+import com.neuedu.cloudhospital.modules.base.support.ScheduleTimeRule;
+import java.time.LocalDateTime;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -27,6 +29,11 @@ public class ScheduleQuotaServiceImpl implements ScheduleQuotaService {
     @Transactional(propagation = Propagation.REQUIRED)
     public int reserve(Long scheduleId) {
         BaseSchedule schedule = requireSchedule(scheduleId);
+        // 提交时再校验一次时段截止：查询端已隐藏过期号源，但客户端可能拿着旧列表或直接调接口，
+        // 这里兜住“过期排班被预约”的路径，与查询端共用 ScheduleTimeRule 同一口径。
+        if (ScheduleTimeRule.isExpired(schedule.getVisitDate(), schedule.getTimeSlot(), LocalDateTime.now())) {
+            throw BizException.unprocessable("该时段已截止挂号，请选择其它时段");
+        }
         if (scheduleMapper.decreaseRemaining(scheduleId) == 0) {
             throw BizException.conflict("该排班号源已约满");
         }
