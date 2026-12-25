@@ -18,6 +18,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
@@ -39,6 +40,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class RecordPrescriptionTest {
     @TestConfiguration
     static class Partners {
+        // 只让按 EncounterApi 注入的联调代码优先使用替身。保留一组控制器所需的
+        // EncounterService 实例，也兼容尚未引入该实现的独立开发分支。
+        @Bean
+        @Primary
+        EncounterApi testVisits() {
+            return mock(EncounterApi.class);
+        }
+
         // 三组独立分支没有二组的适配器类型。仅在联合测试时为一组尚未实现的回执服务透传写入。
         @Bean static BeanFactoryPostProcessor receiptFixture() {
             return factory -> {
@@ -60,7 +69,7 @@ class RecordPrescriptionTest {
     @Autowired PrescriptionQueryApi prescriptions;
     @Autowired DiagnosisQueryApi diagnoses;
     @Autowired HealthProfileQueryApi profiles;
-    @MockitoBean EncounterApi visits;
+    @Autowired EncounterApi visits;
     @MockitoBean PatientQueryApi patients;
     @MockitoBean TriageQueryApi triage;
     @MockitoBean ChatModel model;
@@ -78,7 +87,10 @@ class RecordPrescriptionTest {
         when(patients.getPatient(101L)).thenReturn(new PatientDTO(101L,"Demo","虚构患者",Gender.UNKNOWN,null));
         when(triage.findSummary(601L)).thenReturn(Optional.empty());
     }
-    @AfterEach void clear() { SecurityContextHolder.clearContext(); }
+    @AfterEach void clear() {
+        SecurityContextHolder.clearContext();
+        reset(visits);
+    }
 
     /** 同时检查 HTTP 状态和响应里的业务码，避免只凭请求成功就判定业务成功。 */
     JsonNode call(MockHttpServletRequestBuilder request,Object body,int expected) throws Exception {
