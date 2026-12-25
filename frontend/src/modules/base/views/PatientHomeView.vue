@@ -13,10 +13,10 @@ const busy = ref(false)
 const error = ref('')
 const profile = ref<S['PatientDTO']>()
 
-// 目标页面尚未上线的入口先落到建设中占位页，路径在 PR 中同步给对应同学。
+// 挂号流程与 AI 导诊由 triage 模块提供；未上线的入口先落到建设中占位页。
 const entries = [
-  { title: 'AI 导诊', desc: '与导诊助手对话，智能推荐科室与医生', to: '/building?from=AI 导诊' },
-  { title: '直接挂号', desc: '选择科室、医生与排班，直接预约号源', to: '/building?from=直接挂号' },
+  { title: 'AI 导诊', desc: '与导诊助手对话，智能推荐科室与医生', to: '/triage/chat' },
+  { title: '直接挂号', desc: '选择科室、医生与排班，直接预约号源', to: '/triage/booking' },
   { title: '我的就诊', desc: '查看历史挂号记录与就诊状态', to: '/building?from=我的就诊' },
   { title: '历史导诊', desc: '回看历史导诊会话与导诊报告', to: '/building?from=历史导诊' },
   { title: '个人中心', desc: '维护个人资料与患者档案', to: '/building?from=个人中心' },
