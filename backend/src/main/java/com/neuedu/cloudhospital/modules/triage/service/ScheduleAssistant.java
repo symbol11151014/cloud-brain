@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
 @Profile("mysql")
 public class ScheduleAssistant {
     private static final Pattern LOOKUP = Pattern.compile(
-            "余号|号源|有号|没号|几个号|查号|挂号|预约|排班|出诊|坐诊|哪位医生|哪些医生|擅长|科室列表|哪些科室");
+            "余号|号源|有号|没号|几个号|查号|挂号|帮我挂|我想挂|我要挂|预约|排班|出诊|坐诊|哪位医生|哪些医生|擅长|科室列表|哪些科室");
     private static final Pattern HELP = Pattern.compile("转人工|人工帮助|求救|紧急");
     private static final String CLARIFY = "请说明想查询的科室和日期，例如“明天全科门诊还有号吗？”";
     private final DoctorQueryApi directory;
@@ -46,10 +46,24 @@ public class ScheduleAssistant {
     }
 
     static boolean isLookup(String text) {
-        return !HELP.matcher(text).find() && LOOKUP.matcher(text).find();
+        return !HELP.matcher(text).find() && (LOOKUP.matcher(text).find() || BookingDialog.command(text.strip()));
+    }
+
+    boolean stillAvailable(BookingDialog.Option option) {
+        var slot = option.schedule();
+        return directory.listDepartments().stream().anyMatch(d -> d.departmentId().equals(slot.departmentId())
+                && d.name().equals(option.department()))
+                && RecommendationService.available(directory, slot.departmentId(), slot.visitDate(), List.of())
+                .stream().anyMatch(m -> m.schedule().scheduleId().equals(slot.scheduleId())
+                        && m.schedule().doctorId().equals(slot.doctorId())
+                        && m.schedule().timeSlot() == slot.timeSlot() && m.doctor().name().equals(option.doctor()));
     }
 
     public String answer(String text) {
+        return answer(text, options -> {});
+    }
+
+    String answer(String text, java.util.function.Consumer<List<BookingDialog.Option>> offer) {
         if (model == null) return "智能查号未启用，请在挂号页查询。";
         var today = LocalDate.now(clock);
         var departments = directory.listDepartments();
@@ -78,6 +92,7 @@ public class ScheduleAssistant {
                     break;
                 }
             }
+            if (!tools.options.isEmpty()) offer.accept(List.copyOf(tools.options));
             return tools.reply == null ? CLARIFY : tools.reply;
         } catch (Exception ex) {
             LoggerFactory.getLogger(ScheduleAssistant.class).warn("triage.lookup failed: {}", ex.getClass().getSimpleName());
@@ -90,6 +105,7 @@ public class ScheduleAssistant {
         private final LocalDate today;
         private final String question;
         private String reply;
+        private final List<BookingDialog.Option> options = new ArrayList<>();
 
         ReadTools(List<DepartmentDTO> catalog, LocalDate today, String question) {
             this.catalog = catalog;
@@ -130,12 +146,13 @@ public class ScheduleAssistant {
                     case AFTERNOON -> "下午";
                     case EVENING -> "晚上";
                 };
-                return period + " " + m.doctor().name() + "（" + m.doctor().title() + "），擅长："
+                options.add(new BookingDialog.Option(m.schedule(), dept.name(), m.doctor().name(), period));
+                return options.size() + ". " + period + " " + m.doctor().name() + "（" + m.doctor().title() + "），擅长："
                         + m.doctor().specialty() + "，余号 " + m.schedule().remainingQuota() + "。";
             }).collect(Collectors.joining("\n"));
             String label = date + " " + dept.name();
             return reply = slots.isEmpty() ? label + "没有符合条件的号源，请换个日期或时段。"
-                    : label + " 排班：\n" + slots + "\n余号以挂号页为准，尚未为您挂号。";
+                    : label + " 排班：\n" + slots + "\n可回复“第一个”选择排班。余号以挂号页为准，尚未为您挂号。";
         }
     }
 }
