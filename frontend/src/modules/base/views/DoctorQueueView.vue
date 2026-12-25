@@ -8,6 +8,7 @@ import { isAxiosError } from 'axios'
 import { useAuthStore } from '../stores/auth'
 import { queries, type S } from '../api/queries'
 import { loadTriageSummary } from '../../../api/triageSummary'
+import { STATUS_LABEL, ageOf, genderLabel, slotText } from './format'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -18,8 +19,6 @@ const STATUSES = [
   { value: 'COMPLETED', label: '已完成' },
   { value: '', label: '全部' },
 ]
-const STATUS_LABEL: Record<string, string> = { WAITING: '候诊中', IN_PROGRESS: '接诊中', COMPLETED: '已完成' }
-const SLOT_LABEL: Record<string, string> = { MORNING: '上午', AFTERNOON: '下午', EVENING: '晚诊' }
 
 const status = ref('WAITING')
 const rows = ref<S['EncounterQueueItemDTO'][]>([])
@@ -39,20 +38,8 @@ const notice = ref('')
 const starting = ref(false)
 
 const patientOf = (row: S['EncounterQueueItemDTO']) => patients.value[row.patientId]
-const genderLabel = (gender?: S['Gender']) => gender === 'MALE' ? '男' : gender === 'FEMALE' ? '女' : '未知'
-const slotOf = (row: S['EncounterQueueItemDTO']) =>
-  `${row.visitDate} ${SLOT_LABEL[row.timeSlot] ?? row.timeSlot}`
+const slotOf = (row: S['EncounterQueueItemDTO']) => slotText(row.visitDate, row.timeSlot)
 const deptName = (id?: string) => id ? departments.value[id] || id : '未推荐'
-
-function ageOf(birthDate?: string) {
-  if (!birthDate) return '未知'
-  const born = new Date(birthDate)
-  if (Number.isNaN(born.getTime())) return '未知'
-  const now = new Date()
-  let years = now.getFullYear() - born.getFullYear()
-  if (now.getMonth() < born.getMonth() || (now.getMonth() === born.getMonth() && now.getDate() < born.getDate())) years--
-  return years >= 0 && years < 130 ? years + ' 岁' : '未知'
-}
 
 const queueEmpty = computed(() => !busy.value && !rows.value.length)
 
