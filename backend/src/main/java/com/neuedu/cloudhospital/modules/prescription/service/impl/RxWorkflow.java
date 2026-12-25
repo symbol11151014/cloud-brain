@@ -71,6 +71,10 @@ public class RxWorkflow {
         return createDraft(plan,proposal,key,"draftPrescription",plan);
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public PrescriptionDTO draft(Plan plan,List<PrescriptionItemDTO> proposal,String key,Object request) {
+        return createDraft(plan,proposal,key,"draftPrescription",request);
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public PrescriptionDTO manualDraft(Plan plan,List<PrescriptionItemDTO> proposal,String key) {
         return createDraft(plan,proposal,key,"manualDraft",List.of(plan,proposal));
     }
@@ -107,6 +111,12 @@ public class RxWorkflow {
             db.removeItems(id);
             return writeItems(id,req.items());
         });
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public PrescriptionDTO recompose(long id,Edit req,String key,Object request) {
+        queries.detail(id);
+        return once("recomposePrescription",key,request,PrescriptionDTO.class,()->edit(id,req));
     }
 
     private void append(String action,PrescriptionDTO rx,ReviewEvidence evidence) {
@@ -167,6 +177,9 @@ public class RxWorkflow {
                 var recorded=json.readTree(db.latestAuditFindings(id,req.version()));
                 var currentProfile=access.profile(access.read(rx.encounterId()));
                 require(recorded.path("profile").equals(json.valueToTree(currentProfile)),409,"患者健康资料已变化，请重新检查用药风险");
+                var diagnosis=diagnosis(rx.encounterId(),rx.diagnosisId());
+                require(review.review(diagnosis,currentProfile,rx.items()).risk()!=DrugRisk.BLOCK,
+                        422,"处方存在明确用药风险，请调整后重新检查");
             } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException ex) {
                 throw new RxFailure(422,"审核记录无效，请重新检查用药风险");
             }

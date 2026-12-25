@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.List;
+import com.neuedu.cloudhospital.shared.dto.ClinicalInfoDTO;
 import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfEnvironmentVariable(named="RX_RECEIPT_IT", matches="true")
@@ -62,5 +64,27 @@ class PrescriptionReceiptDatabaseTest {
             executor.shutdownNow();
             sql.update("DELETE FROM rx_idempotency WHERE user_id=? AND operation=?",user,"concurrencyTest");
         }
+    }
+
+    @Test void aiDraftReceiptRejectsChangedClinicalInformationOrDrugs() {
+        var source=new DriverManagerDataSource(System.getenv("DB_URL"),System.getenv("DB_USERNAME"),System.getenv("DB_PASSWORD"));
+        var sql=new JdbcTemplate(source);
+        var receipt=new PrescriptionReceiptConfig.DatabaseReceipt(sql,new ObjectMapper());
+        var transaction=new TransactionTemplate(new DataSourceTransactionManager(source));
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        var input=new RxAssistant.CaseInput(clinical,123L,List.of(1L));
+        var alteredClinical=new RxAssistant.CaseInput(new ClinicalInfoDTO(601L,"不同主诉","模拟病史",null,"模拟检查",null),123L,List.of(1L));
+        var alteredDrugs=new RxAssistant.CaseInput(clinical,123L,List.of(2L));
+        transaction.executeWithoutResult(status -> {
+            assertEquals("draft",receipt.once(999994,"draftPrescription","same-key",input,String.class,()->"draft"));
+            assertEquals("draft",receipt.replay(999994,"draftPrescription","same-key",input,String.class).orElseThrow());
+            assertEquals(409,assertThrows(RxFailure.class,()->receipt.replay(999994,"draftPrescription","same-key",alteredClinical,String.class)).status);
+            assertEquals(409,assertThrows(RxFailure.class,()->receipt.replay(999994,"draftPrescription","same-key",alteredDrugs,String.class)).status);
+            var recompose=List.of(44L,1,input);
+            assertEquals("revision",receipt.once(999994,"recomposePrescription","redo-key",recompose,String.class,()->"revision"));
+            assertEquals("revision",receipt.replay(999994,"recomposePrescription","redo-key",recompose,String.class).orElseThrow());
+            assertEquals(409,assertThrows(RxFailure.class,()->receipt.replay(999994,"recomposePrescription","redo-key",List.of(44L,1,alteredDrugs),String.class)).status);
+            status.setRollbackOnly();
+        });
     }
 }

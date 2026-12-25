@@ -404,6 +404,9 @@ public class RxAssistant {
         var existing=queries.detail(prescriptionId);
         require(existing.encounterId().equals(input.clinical().encounterId())
                 && existing.diagnosisId().equals(input.diagnosisId()),422,"处方与当前诊断不匹配");
+        var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"recomposePrescription",
+                key,List.of(prescriptionId,version,input),PrescriptionDTO.class);
+        if(previous.isPresent()) return new DraftReview(previous.get(),null,null);
         require(existing.status()==PrescriptionStatus.DRAFT && existing.version()==version,409,"草稿已变化，请刷新");
         return compose(input,key,prescriptionId,version);
     }
@@ -414,7 +417,7 @@ public class RxAssistant {
         require(ids!=null&&!ids.isEmpty()&&ids.size()<=12,422,"请先获取推荐药品");
         access.read(plan.encounterId());
         if(prescriptionId==null){
-            var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"draftPrescription",key,plan,PrescriptionDTO.class);
+            var previous=RxAccess.needed(access.receipts()).replay(access.doctor().userId(),"draftPrescription",key,input,PrescriptionDTO.class);
             if(previous.isPresent()) return new DraftReview(previous.get(),null,null);
         }
         var pool=retrieve(plan,false,true);
@@ -457,8 +460,8 @@ public class RxAssistant {
         var first=decisions.get(0);
         var explanation=new Decision(first.drugId(),decisions.stream().map(Decision::assessment).distinct().reduce((a,b)->a+"；"+b).orElse(""),
                 decisions.stream().map(Decision::reviewPoints).filter(Objects::nonNull).filter(s->!s.isBlank()).distinct().reduce((a,b)->a+"；"+b).orElse(""),null,null,null,null,null);
-        var saved=prescriptionId==null?workflow.draft(plan,items,key):
-                workflow.edit(prescriptionId,new Edit(version,items));
+        var saved=prescriptionId==null?workflow.draft(plan,items,key,input):
+                workflow.recompose(prescriptionId,new Edit(version,items),key,List.of(prescriptionId,version,input));
         return new DraftReview(saved,explanation,items.size()==1?ranges.get(first.drugId()):null);
     }
 
@@ -495,7 +498,16 @@ public class RxAssistant {
         db.audit(id,version,"AI_PENDING","[]");
         var diagnosis=workflow.diagnosis(rx.encounterId(),rx.diagnosisId());
         var profile=access.profile(access.read(rx.encounterId()));
-        var rules=review.explain(diagnosis,profile,rx.items()).result();
+        var evidence=review.explain(diagnosis,profile,rx.items());
+        var rules=evidence.result();
+        if(rules.risk()==DrugRisk.BLOCK) {
+            var findings=evidence.paths().stream().filter(path->path.risk()==DrugRisk.BLOCK)
+                    .map(path->new AiFinding(rx.items().stream().map(PrescriptionItemDTO::drugName)
+                            .filter(path.nodes()::contains).distinct().toList(),path.reason()))
+                    .distinct().toList();
+            db.audit(id,version,"AI_BLOCK",json.valueToTree(Map.of("profile",profile,"findings",findings)).toString());
+            return new AiReview("BLOCK",findings);
+        }
         if(profile.allergies()==null || profile.currentMedications()==null ||
                 java.util.stream.Stream.concat(profile.allergies().stream(),profile.currentMedications().stream())
                     .anyMatch(v->v==null || v.isBlank() || v.equalsIgnoreCase("unknown") || v.equals("未知"))) {
