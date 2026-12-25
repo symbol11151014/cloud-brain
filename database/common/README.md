@@ -47,7 +47,7 @@ mysql -h 127.0.0.1 -u root -p --table cloud_hospital < database/common/900_verif
   mysql ... cloud_hospital -e "SET @demo_refresh := 1; SOURCE .../database/common/009_seed_base_more_demo.sql;"
   ```
 
-  该模式会先 `DELETE` 掉 `405-599` 段的演示排班再重写。若这些排班已被挂号外键引用，`DELETE` 会直接报错——
+  该模式会先 `DELETE` 掉本脚本独占的 `405-461` 这 57 条演示排班再重写（`462` 及以后归其它组与自增，永不触碰）。若这些排班已被挂号外键引用，`DELETE` 会直接报错——
   这是有意的保护，说明该库已经不适合刷新，请在独立演示库上做。
 - 排班日期都用 `CURDATE() + n`，`008` 与 `009` 各自只碰自己的编号段（`401-404` / `405-461`），互不撞唯一键。
 - 建表脚本刻意保持严格 DDL（不加 `IF NOT EXISTS`）：结构漂移要立刻报错，而不是被静默跳过。

@@ -15,8 +15,13 @@
 --   3. 需要把演示段排班“重置到今天到 +7 天窗口、余号复位成预设形态”时，必须显式声明：
 --        SET @demo_refresh := 1;
 --        SOURCE .../009_seed_base_more_demo.sql;
---      该模式下会先删除 405-599 段的演示排班再重写 —— 只允许在演示库 / 独立联调库用，
---      若已有挂号外键引用这些排班，DELETE 会直接报错（这正是我们想要的安全行为）。
+--      该模式只会删除本脚本独占的 405-461 这 57 条演示排班再重写，
+--      不会碰 462 及以后（其它组新增 / 自动增长）的排班；
+--      若已有挂号外键引用这 57 条，DELETE 会直接报错（这正是我们想要的安全行为）。
+--      脚本末尾会把 @demo_refresh 复位为 0，同一连接里再执行一次也不会重复删。
+-- 演示 ID 段约定（重要）：
+--   本脚本独占 排班 405-461；账号 1304-1330；科室 303-315；医生 204-230。
+--   462 及以后的排班 ID 留给其它组新增和 AUTO_INCREMENT，任何复位动作都不得越过 461。
 -- 号源形态（固定保留，供联调断言）：
 --   满号 remaining=0（402/416/434/452）、只剩一号 remaining=1（403/420/439/457）、
 --   其余正常有号；405-407 是“今天”的对照班次，用于验证时段截止规则。
@@ -25,8 +30,9 @@ SET NAMES utf8mb4;
 -- 默认 0：安全模式（只补缺）；显式 SET @demo_refresh := 1 才进入重置模式
 SET @demo_refresh := IFNULL(@demo_refresh, 0);
 
--- 只有重置模式才清空演示段排班；安全模式下这一句不删任何行
-DELETE FROM base_schedule WHERE @demo_refresh = 1 AND id BETWEEN 405 AND 599;
+-- 只有重置模式才清空演示段排班；安全模式下这一句不删任何行。
+-- 范围严格限定为本脚本独占的 405-461，不碰 462+ 的其它组排班。
+DELETE FROM base_schedule WHERE @demo_refresh = 1 AND id BETWEEN 405 AND 461;
 -- 口令与 008 一致：demo-only 的 BCrypt 摘要，全部演示账号共用
 INSERT INTO sys_user (id, username, password_hash, enabled) VALUES
     (1304, 'cardio_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
@@ -208,6 +214,9 @@ INSERT IGNORE INTO base_schedule (id, doctor_id, department_id, visit_date, time
     (461, 230, 315, CURDATE() + INTERVAL 2 DAY, 'AFTERNOON', 10, 7);
 
 -- 执行结果回显（方便确认是「补缺」还是「重置」）
-SELECT CONCAT('009 done / refresh=', @demo_refresh, ' / 排班 ', COUNT(*), ' 条') AS result
+SELECT CONCAT('009 done / refresh=', @demo_refresh, ' / 演示段排班 ', COUNT(*), ' 条') AS result
   FROM base_schedule WHERE id BETWEEN 405 AND 461;
+
+-- 复位标记：本脚本执行完就把 @demo_refresh 归零，避免同一连接里再执行时又走删除分支
+SET @demo_refresh := 0;
 
