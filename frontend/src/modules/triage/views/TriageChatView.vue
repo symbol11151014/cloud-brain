@@ -202,8 +202,11 @@ const QUICK_QUESTIONS = [
   '孩子发烧38度5，还拉肚子',
   '最近心慌手抖，吃得多还瘦',
 ]
-// TODO(联调后): 会话缓存需按患者身份区分（如 triage.sessionId.<patientId>），避免切换账号时恢复其他患者的会话；正式登录(CurrentUserDTO)上线后处理
-const SESSION_KEY = 'triage.sessionId'
+// 会话缓存按患者编号隔离（原 TODO 已落实）：key 含 patientId，切换账号不会恢复其他患者的会话。
+// 注意：登出时必须先取 key 再清登录态，否则 patientId 已清空、会删错 key。
+function sessionKey(): string {
+  return `triage.sessionId.${auth.patientId || 'guest'}`
+}
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
 
 const router = useRouter()
@@ -264,7 +267,7 @@ async function ensureSession(): Promise<string> {
   if (sessionId.value) return sessionId.value
   const session = await createSession()
   sessionId.value = session.sessionId
-  localStorage.setItem(SESSION_KEY, session.sessionId)
+  localStorage.setItem(sessionKey(), session.sessionId)
   return session.sessionId
 }
 
@@ -274,7 +277,7 @@ async function newSession() {
   failedText = null
   errorMsg.value = ''
   sessionId.value = ''
-  localStorage.removeItem(SESSION_KEY)
+  localStorage.removeItem(sessionKey())
   try {
     await ensureSession()
     pushBubble({ sender: 'ASSISTANT', content: '您好，我来陪您梳理情况。请先说说目前最主要的不适，以及大约从什么时候开始。' })
@@ -294,18 +297,20 @@ async function logout() {
   } catch {
     return // 用户取消
   }
+  // 先按当前患者取会话缓存 key，再清登录态（登出后 patientId 已空，取不到正确 key）
+  const sessionCacheKey = sessionKey()
   auth.logout()
   bubbles.value = []
   summary.value = null
   failedText = null
   errorMsg.value = ''
   sessionId.value = ''
-  localStorage.removeItem(SESSION_KEY)
+  localStorage.removeItem(sessionCacheKey)
   await router.replace('/login')
 }
 
 onMounted(async () => {
-  const saved = localStorage.getItem(SESSION_KEY)
+  const saved = localStorage.getItem(sessionKey())
   if (!saved) return
 
   loadingHistory.value = true
@@ -319,7 +324,7 @@ onMounted(async () => {
       pushBubble({ sender: 'ASSISTANT', content: '已恢复上次会话。请继续补充症状，我会根据您的回答调整追问。' })
     }
   } catch {
-    localStorage.removeItem(SESSION_KEY)
+    localStorage.removeItem(sessionKey())
     sessionId.value = ''
     errorMsg.value = '无法恢复上次会话，请新建会话后继续。'
   } finally {
@@ -404,7 +409,7 @@ async function makeReport() {
     } else if (status === 404) {
       errorMsg.value = '会话不存在或已过期（联调后端重启会清空数据），请点击「新建会话」重新开始。'
       sessionId.value = ''
-      localStorage.removeItem(SESSION_KEY)
+      localStorage.removeItem(sessionKey())
     } else {
       errorMsg.value = error instanceof Error ? error.message : '生成报告失败'
     }
