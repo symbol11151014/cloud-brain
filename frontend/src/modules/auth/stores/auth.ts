@@ -2,7 +2,7 @@
 // 持久化 key 与 src/api/http.ts 拦截器保持同一约定（http.ts 不 import 本文件，避免循环依赖）
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { setAuthExpiryHandler } from '../../../api/http'
+import { ensureAuthInterceptors, setAuthExpiryHandler } from '../httpAuth'
 import { fetchCurrentUser, login as loginApi } from '../api/auth'
 import type { CurrentUserDTO, LoginRequest } from '../types/auth'
 
@@ -53,6 +53,9 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(USER_KEY)
   }
+
+  // 首次使用认证模块时注册请求拦截器（token 注入与 401 处理），幂等
+  ensureAuthInterceptors()
 
   // 请求层收到 401 时，同步清空本 store 的内存状态，避免“localStorage 已清、页面仍显示已登录”
   setAuthExpiryHandler(() => {
