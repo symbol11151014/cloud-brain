@@ -50,6 +50,8 @@ async function select(row: S['SessionHistoryItem']) {
   selected.value = row
   summary.value = undefined
   summaryError.value = ''
+  // 先重置加载态再分支：切到采集中会话会提前返回，而在途旧请求的 finally 因序号过期不会重置。
+  summaryBusy.value = false
   if (row.status !== 'SUMMARIZED') {
     summaryError.value = '该会话还在采集中，尚未生成导诊摘要。'
     return
