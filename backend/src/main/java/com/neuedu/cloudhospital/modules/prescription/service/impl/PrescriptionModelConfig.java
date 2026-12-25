@@ -26,11 +26,10 @@ public final class PrescriptionModelConfig {
             @Value("${hospital.ai.api-key:}") String sharedKey,
             @Value("${hospital.ai.model:}") String sharedModel) {
         configured = !mode.isBlank() || !url.isBlank() || !key.isBlank() || !modelName.isBlank();
-        if (!configured) { model = null; return; }
         String effectiveMode = mode.isBlank() ? sharedMode : mode;
         Assert.isTrue("mock".equals(effectiveMode) || "openai".equals(effectiveMode), "RX_AI_MODE must be mock or openai");
         if ("mock".equals(effectiveMode)) { model = null; return; }
-        Assert.isTrue(url.isBlank() || url.equals(sharedUrl) || !key.isBlank(),
+        Assert.isTrue(!configured || url.isBlank() || url.equals(sharedUrl) || !key.isBlank(),
                 "RX_AI_API_KEY is required when RX_AI_BASE_URL differs from AI_BASE_URL");
         String effectiveUrl = url.isBlank() ? sharedUrl : url;
         String effectiveKey = key.isBlank() ? sharedKey : key;

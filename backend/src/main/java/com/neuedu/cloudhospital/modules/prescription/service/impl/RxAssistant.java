@@ -80,7 +80,9 @@ public class RxAssistant {
     }
 
     private ChatModel selectedModel() {
-        return prescriptionModel.configured() ? prescriptionModel.model() : models.getIfAvailable();
+        if (prescriptionModel.configured()) return prescriptionModel.model();
+        var supplied = models.getIfAvailable();
+        return supplied != null ? supplied : prescriptionModel.model();
     }
 
     private static boolean timedOut(Throwable error) {
