@@ -190,7 +190,8 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
-import { useAuthStore } from '../../auth/stores/auth'
+// 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
+import { useAuthStore } from '../../base/stores/auth'
 import type { ChatBubble, TriageSummaryDTO } from '../types/triage'
 
 const QUICK_QUESTIONS = [
@@ -202,10 +203,11 @@ const QUICK_QUESTIONS = [
   '孩子发烧38度5，还拉肚子',
   '最近心慌手抖，吃得多还瘦',
 ]
-// 会话缓存按患者编号隔离（原 TODO 已落实）：key 含 patientId，切换账号不会恢复其他患者的会话。
+// 会话缓存按患者编号隔离：key 含 patientId，切换账号不会恢复其他患者的会话。
 // 注意：登出时必须先取 key 再清登录态，否则 patientId 已清空、会删错 key。
 function sessionKey(): string {
-  return `triage.sessionId.${auth.patientId || 'guest'}`
+  const patientId = auth.user?.role === 'PATIENT' ? auth.user?.patientId || '' : ''
+  return `triage.sessionId.${patientId || 'guest'}`
 }
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
 
