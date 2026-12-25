@@ -5,8 +5,6 @@ import com.neuedu.cloudhospital.common.exception.BizException;
 import com.neuedu.cloudhospital.modules.triage.service.InterviewService;
 import com.neuedu.cloudhospital.modules.triage.service.RegistrationService;
 import com.neuedu.cloudhospital.shared.dto.RegistrationDTO;
-import com.fasterxml.jackson.annotation.JsonSetter;
-import com.fasterxml.jackson.annotation.Nulls;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
@@ -33,7 +31,6 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RequestMapping("/api/v1/triage/registrations")
 public class RegistrationController {
     public record Input(
-            @JsonSetter(nulls = Nulls.FAIL)
             @Pattern(regexp = "^[1-9][0-9]{0,18}$") String sessionId,
             @NotBlank @Pattern(regexp = "^[1-9][0-9]{0,18}$") String scheduleId,
             @NotNull @AssertTrue Boolean confirmed) {}
