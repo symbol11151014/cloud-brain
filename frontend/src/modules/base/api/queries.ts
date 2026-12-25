@@ -26,7 +26,8 @@ export const queries = {
   patient: (id: string) => data<S['PatientDTO']>(http.get('/patients/' + id)),
   doctor: (id: string) => data<S['DoctorDTO']>(http.get('/doctors/' + id)),
   departments: () => list<S['DepartmentDTO']>('/departments'),
-  encounters: (status?: string) => list<S['EncounterDTO']>('/encounters', status ? { status } : {}),
+  encounters: (status?: string) => list<S['EncounterQueueItemDTO']>('/encounters', status ? { status } : {}),
+  encounter: (id: string) => data<S['EncounterDTO']>(http.get('/encounters/' + id)),
   // 每次就诊只开始一次，重试仍复用同一键，后端按幂等语义返回。
   start: (id: string) => data<S['EncounterDTO']>(
     http.post('/encounters/' + id + '/start', null, { headers: { 'Idempotency-Key': 'encounter-start-' + id } })),

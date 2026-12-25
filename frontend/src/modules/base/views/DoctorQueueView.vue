@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// 医生候诊列表：按状态筛选就诊，查看患者基础信息与导诊摘要（200/204/404 契约），一键开始接诊。
+// 医生候诊列表：按状态筛选就诊，展示挂号快照信息与导诊摘要（200/204/404 契约），一键开始接诊。
+// 候诊数据使用列表快照字段（patientName/medicalRecordNo/departmentName/visitDate），不转调患者档案接口；
+// 患者完整档案仅在接诊中（IN_PROGRESS）按需读取，后端 fail-closed。
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
@@ -17,13 +19,14 @@ const STATUSES = [
   { value: '', label: '全部' },
 ]
 const STATUS_LABEL: Record<string, string> = { WAITING: '候诊中', IN_PROGRESS: '接诊中', COMPLETED: '已完成' }
+const SLOT_LABEL: Record<string, string> = { MORNING: '上午', AFTERNOON: '下午', EVENING: '晚诊' }
 
 const status = ref('WAITING')
-const rows = ref<S['EncounterDTO'][]>([])
+const rows = ref<S['EncounterQueueItemDTO'][]>([])
 const patients = ref<Record<string, S['PatientDTO']>>({})
 const departments = ref<Record<string, string>>({})
 const doctorName = ref('')
-const selected = ref<S['EncounterDTO']>()
+const selected = ref<S['EncounterQueueItemDTO']>()
 const summary = ref<S['TriageSummaryDTO']>()
 const summaryMissing = ref(false)
 const summaryError = ref('')
@@ -35,10 +38,11 @@ const error = ref('')
 const notice = ref('')
 const starting = ref(false)
 
-const patientOf = (row: S['EncounterDTO']) => patients.value[row.patientId]
-const nameOf = (row: S['EncounterDTO']) => patientOf(row)?.name || '患者 ' + row.patientId
-const deptOf = (id?: string) => id ? departments.value[id] || ('科室 ' + id) : '未推荐'
+const patientOf = (row: S['EncounterQueueItemDTO']) => patients.value[row.patientId]
 const genderLabel = (gender?: S['Gender']) => gender === 'MALE' ? '男' : gender === 'FEMALE' ? '女' : '未知'
+const slotOf = (row: S['EncounterQueueItemDTO']) =>
+  `${row.visitDate} ${SLOT_LABEL[row.timeSlot] ?? row.timeSlot}`
+const deptName = (id?: string) => id ? departments.value[id] || id : '未推荐'
 
 function ageOf(birthDate?: string) {
   if (!birthDate) return '未知'
@@ -63,7 +67,6 @@ async function load() {
     rows.value = await queries.encounters(status.value || undefined)
     selected.value = undefined
     summary.value = undefined
-    // 候诊名单不转调患者档案：后端 fail-closed，仅接诊中放行（交接文档第 6/8 节）。
   } catch (e) {
     error.value = isAxiosError(e)
       ? e.response?.data?.message || '候诊列表读取失败，请检查登录状态与联调环境'
@@ -75,7 +78,7 @@ async function load() {
 }
 
 // 患者档案仅接诊中可读（IN_PROGRESS），候诊/已完成由后端 403 拒绝，这里按需加载。
-async function loadProfile(row: S['EncounterDTO'], seq: number) {
+async function loadProfile(row: S['EncounterQueueItemDTO'], seq: number) {
   if (row.status !== 'IN_PROGRESS' || patients.value[row.patientId]) return
   profileBusy.value = true
   profileNote.value = ''
@@ -85,13 +88,13 @@ async function loadProfile(row: S['EncounterDTO'], seq: number) {
     patients.value[row.patientId] = profile
   } catch {
     if (seq !== selectSeq) return
-    profileNote.value = '患者档案暂不可读，已按编号展示（需与该患者存在接诊中记录）。'
+    profileNote.value = '患者档案暂不可读，已按快照信息展示（需与该患者存在接诊中记录）。'
   } finally {
     if (seq === selectSeq) profileBusy.value = false
   }
 }
 
-async function select(row: S['EncounterDTO']) {
+async function select(row: S['EncounterQueueItemDTO']) {
   const seq = ++selectSeq
   selected.value = row
   summary.value = undefined
@@ -114,19 +117,35 @@ async function select(row: S['EncounterDTO']) {
   }
 }
 
-async function start(row: S['EncounterDTO']) {
+async function start(row: S['EncounterQueueItemDTO']) {
   if (starting.value) return
-  if (!window.confirm(`确认为「${nameOf(row)}」开始接诊？接诊后将进入问诊工作台。`)) return
+  if (!window.confirm(`确认为「${row.patientName}」开始接诊？接诊后将进入问诊工作台。`)) return
   starting.value = true
   error.value = notice.value = ''
   try {
-    const result = await queries.start(row.encounterId)
+    await queries.start(row.encounterId)
     notice.value = '已开始接诊，正在进入问诊工作台…'
-    await router.push('/prescription/' + result.encounterId)
+    await router.push('/prescription/' + row.encounterId)
   } catch (e) {
-    error.value = isAxiosError(e)
-      ? e.response?.data?.message || '开始接诊失败，请稍后重试'
-      : e instanceof Error ? e.message : '操作失败'
+    // 幂等约定：409 多为该就诊已被开始。复核详情，接诊中直接进入工作台，否则提示并刷新列表。
+    if (!isAxiosError(e) || e.response?.status !== 409) {
+      error.value = isAxiosError(e)
+        ? e.response?.data?.message || '开始接诊失败，请稍后重试'
+        : e instanceof Error ? e.message : '操作失败'
+      return
+    }
+    try {
+      const detail = await queries.encounter(row.encounterId)
+      if (detail.status === 'IN_PROGRESS') {
+        notice.value = '该就诊已在接诊中，正在进入问诊工作台…'
+        await router.push('/prescription/' + row.encounterId)
+        return
+      }
+      error.value = `就诊状态已变为「${STATUS_LABEL[detail.status] ?? detail.status}」，已刷新候诊列表。`
+    } catch {
+      error.value = '就诊状态冲突，已刷新候诊列表，请重试。'
+    }
+    await load()
   } finally { starting.value = false }
 }
 
@@ -174,23 +193,25 @@ onMounted(async () => {
         <p v-else-if="queueEmpty" class="blank">当前筛选下暂无就诊记录。</p>
         <button v-else v-for="row in rows" :key="row.encounterId" class="row"
           :class="{ selected: selected?.encounterId === row.encounterId }" @click="select(row)">
-          #{{ row.encounterId }} · {{ deptOf(row.departmentId) }} · {{ nameOf(row) }} · {{ STATUS_LABEL[row.status] }}
+          #{{ row.encounterId }} · {{ row.departmentName }} · {{ row.patientName }} · {{ slotOf(row) }} ·
+          {{ STATUS_LABEL[row.status] }}
         </button>
       </section>
 
       <section v-if="selected">
         <h2>患者信息</h2>
         <dl>
-          <dt>姓名</dt><dd>{{ nameOf(selected) }}</dd>
+          <dt>姓名</dt><dd>{{ selected.patientName }}</dd>
           <dt>性别</dt><dd>{{ patientOf(selected) ? genderLabel(patientOf(selected)?.gender) : '—' }}</dd>
           <dt>年龄</dt><dd>{{ patientOf(selected) ? ageOf(patientOf(selected)?.birthDate) : '—' }}</dd>
-          <dt>病历号</dt><dd>{{ patientOf(selected)?.medicalRecordNo || '暂不可读' }}</dd>
-          <dt>科室</dt><dd>{{ deptOf(selected.departmentId) }}</dd>
+          <dt>病历号</dt><dd>{{ selected.medicalRecordNo }}</dd>
+          <dt>科室</dt><dd>{{ selected.departmentName }}</dd>
+          <dt>出诊</dt><dd>{{ slotOf(selected) }} · 第 {{ selected.queueNumber }} 号</dd>
           <dt>就诊编号</dt><dd>{{ selected.encounterId }}</dd>
           <dt>状态</dt><dd>{{ STATUS_LABEL[selected.status] }}</dd>
         </dl>
         <small v-if="selected.status === 'WAITING'" class="note">
-          候诊中不开放患者档案（后端 fail-closed），开始接诊后即可查看完整档案。
+          候诊中不开放患者完整档案（后端 fail-closed），开始接诊后即可查看。
         </small>
         <small v-else-if="selected.status === 'COMPLETED'" class="note">
           仅接诊中可查看患者档案；已完成就诊请到病历模块查看。
@@ -205,7 +226,7 @@ onMounted(async () => {
             <dt>主诉</dt><dd>{{ summary.chiefComplaint }}</dd>
             <dt>症状</dt><dd>{{ summary.symptoms.join('、') }}</dd>
             <dt>持续时间</dt><dd>{{ summary.duration || '未提供' }}</dd>
-            <dt>建议科室</dt><dd>{{ deptOf(summary.recommendedDepartmentId) }}</dd>
+            <dt>建议科室</dt><dd>{{ deptName(summary.recommendedDepartmentId) }}</dd>
           </dl>
         </template>
         <p v-else-if="summaryMissing">本次就诊没有导诊摘要，可开始接诊后在问诊工作台手动录入。</p>
