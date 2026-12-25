@@ -8,6 +8,7 @@
       </div>
       <div class="header-actions">
         <el-button :disabled="sending" @click="newSession">新建会话</el-button>
+        <el-button type="danger" plain :disabled="sending" @click="logout">退出登录</el-button>
       </div>
     </header>
 
@@ -189,6 +190,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
+import { useAuthStore } from '../../auth/stores/auth'
 import type { ChatBubble, TriageSummaryDTO } from '../types/triage'
 
 const QUICK_QUESTIONS = [
@@ -205,6 +207,7 @@ const SESSION_KEY = 'triage.sessionId'
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
 
 const router = useRouter()
+const auth = useAuthStore()
 const sessionId = ref('')
 const draft = ref('')
 const bubbles = ref<ChatBubble[]>([])
@@ -278,6 +281,27 @@ async function newSession() {
   } catch (error) {
     errorMsg.value = error instanceof Error ? error.message : '创建会话失败'
   }
+}
+
+/** 退出登录：清空登录态并重置当前会话缓存，避免其他账号恢复到本会话 */
+async function logout() {
+  try {
+    await ElMessageBox.confirm('退出后将结束本次导诊，重新登录后可再次使用。', '退出登录', {
+      confirmButtonText: '退出',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return // 用户取消
+  }
+  auth.logout()
+  bubbles.value = []
+  summary.value = null
+  failedText = null
+  errorMsg.value = ''
+  sessionId.value = ''
+  localStorage.removeItem(SESSION_KEY)
+  await router.replace('/login')
 }
 
 onMounted(async () => {
