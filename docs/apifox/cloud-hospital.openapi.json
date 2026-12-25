@@ -994,7 +994,7 @@
                         "records": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/EncounterDTO"
+                            "$ref": "#/components/schemas/EncounterQueueItemDTO"
                           }
                         },
                         "total": {
@@ -1049,6 +1049,12 @@
                         "doctorId": "201",
                         "departmentId": "301",
                         "registrationId": "501",
+                        "patientName": "张某",
+                        "medicalRecordNo": "MR0001",
+                        "queueNumber": 1,
+                        "departmentName": "全科门诊",
+                        "visitDate": "2027-01-05",
+                        "timeSlot": "MORNING",
                         "status": "WAITING"
                       }
                     ],
@@ -5814,6 +5820,109 @@
           "doctorId",
           "departmentId",
           "registrationId",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "EncounterQueueItemDTO": {
+        "description": "候诊及患者就诊历史列表项，提供必要展示信息，不包含完整患者档案",
+        "type": "object",
+        "properties": {
+          "encounterId": {
+            "description": "就诊编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "601",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "patientId": {
+            "description": "患者编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "101",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "doctorId": {
+            "description": "接诊医生编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "201",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "departmentId": {
+            "description": "科室编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "301",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "registrationId": {
+            "description": "挂号编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "501",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "patientName": {
+            "description": "挂号时保存的患者姓名快照",
+            "type": "string",
+            "minLength": 1,
+            "example": "张某"
+          },
+          "medicalRecordNo": {
+            "description": "挂号时保存的病历号快照",
+            "type": "string",
+            "minLength": 1,
+            "example": "MR0001"
+          },
+          "queueNumber": {
+            "description": "当前排班下的候诊号序",
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "example": 1
+          },
+          "departmentName": {
+            "description": "科室名称",
+            "type": "string",
+            "minLength": 1,
+            "example": "全科门诊"
+          },
+          "visitDate": {
+            "description": "出诊日期，用于展示；本契约暂不提供按日期筛选参数",
+            "type": "string",
+            "format": "date",
+            "example": "2027-01-05"
+          },
+          "timeSlot": {
+            "description": "出诊时段",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VisitSlot"
+              }
+            ]
+          },
+          "status": {
+            "description": "就诊状态",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EncounterStatus"
+              }
+            ]
+          }
+        },
+        "required": [
+          "encounterId",
+          "patientId",
+          "doctorId",
+          "departmentId",
+          "registrationId",
+          "patientName",
+          "medicalRecordNo",
+          "queueNumber",
+          "departmentName",
+          "visitDate",
+          "timeSlot",
           "status"
         ],
         "additionalProperties": false
