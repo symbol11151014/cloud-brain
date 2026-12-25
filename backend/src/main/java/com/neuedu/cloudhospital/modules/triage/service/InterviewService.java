@@ -29,10 +29,16 @@ public class InterviewService {
     }
 
     private final InterviewStore store;
-    private final OfflineTriageInterview offline = new OfflineTriageInterview();
+    private final org.springframework.transaction.support.TransactionTemplate writes;
+    private final DeepSeekInterview interview;
+    private final java.util.Optional<ScheduleAssistant> schedules;
 
-    public InterviewService(InterviewStore store) {
+    public InterviewService(InterviewStore store, org.springframework.transaction.PlatformTransactionManager tx,
+            java.util.Optional<DeepSeekInterview> model, java.util.Optional<ScheduleAssistant> schedules) {
         this.store = store;
+        this.writes = new org.springframework.transaction.support.TransactionTemplate(tx);
+        this.interview = model.orElse(null);
+        this.schedules = schedules;
     }
 
     private long patient() {
@@ -75,18 +81,37 @@ public class InterviewService {
         return new Session(store.create(patient), patient);
     }
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public Message send(long id, String content) {
-        // 同一会话串行处理，追问和摘要必须基于已提交的上一轮。
-        authorize(id, true);
-        if (store.summary(id).isPresent()) {
+        authorize(id, false);
+        boolean lookup = ScheduleAssistant.isLookup(content);
+        boolean complete = store.summary(id).isPresent();
+        if (complete && !lookup) {
             throw new Failure(409, 10009, "本次摘要已生成，请新建会话");
         }
-        store.append(id, "PATIENT", content.strip());
-        var turn = offline.next(store.patientHistory(id));
-        long reply = store.append(id, "ASSISTANT", turn.reply());
-        turn.summary().ifPresent(value -> store.finish(id, value));
-        return store.message(reply);
+        var previous = store.patientHistory(id);
+        OfflineTriageInterview.Turn turn;
+        if (lookup) {
+            var reply = schedules.map(tool -> tool.answer(content.strip()))
+                    .orElse("当前环境未接入排班，请在挂号页查询。");
+            turn = new OfflineTriageInterview.Turn(reply, java.util.Optional.empty());
+        } else {
+            var messages = new java.util.ArrayList<>(previous.stream()
+                    .filter(text -> !ScheduleAssistant.isLookup(text)).toList());
+            messages.add(content.strip());
+            turn = interview == null ? new OfflineTriageInterview().next(messages) : interview.next(messages);
+        }
+        // 模型调用不占用数据库连接；写入前重新确认对话没有被其他请求推进。
+        return writes.execute(status -> {
+            authorize(id, true);
+            if (store.summary(id).isPresent() != complete || !store.patientHistory(id).equals(previous)) {
+                throw new Failure(409, 10009, "会话已更新，请刷新记录");
+            }
+            store.append(id, "PATIENT", content.strip());
+            long reply = store.append(id, "ASSISTANT", turn.reply());
+            turn.summary().ifPresent(value -> store.finish(id, value));
+            return store.message(reply);
+        });
     }
 
     public PageResult<Message> history(long id, int page, int size) {

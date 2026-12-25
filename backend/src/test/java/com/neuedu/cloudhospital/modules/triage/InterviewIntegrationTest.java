@@ -95,6 +95,21 @@ class InterviewIntegrationTest {
     }
 
     @Test
+    void lookupDoesNotBecomeASymptomOrOverwriteSummary() throws Exception {
+        String session = create();
+        String messages = session + "/messages";
+        for (String input : List.of("鼻塞两天", "明天还有号吗", "没有", "有哪些科室")) {
+            mvc.perform(post(messages).contentType("application/json")
+                    .content(json.writeValueAsBytes(java.util.Map.of("content", input))))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(get(messages)).andExpect(jsonPath("$.data.total").value(8));
+        mvc.perform(get(session + "/summary")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.symptoms.length()").value(1))
+                .andExpect(jsonPath("$.data.symptoms[0]").value("鼻塞"));
+    }
+
+    @Test
     void invalidInput() throws Exception {
         String path = create() + "/messages";
         mvc.perform(post(path).contentType("application/json").content("{\"content\":\" \"}"))
