@@ -22,10 +22,15 @@
 --      405-461 中被挂号记录引用的排班条数：
 --        · 有引用 → 拒绝整段复位，只打印明确提示，一行都不删（其余 INSERT IGNORE 照常补缺）
 --        · 无引用 → 正常删除重写
---      triage_registration 属于另一个模块，只建 common 的空库里可能还不存在（或表里没有
---      schedule_id 列），此时按“无引用”处理，脚本不会报错。
+--      triage_registration 属于另一个模块，分三种情况：
+--        · 表不存在（只建 common 的新库）→ 允许初始化，按“无引用”处理
+--        · 表存在且有 schedule_id 列 → 按上面统计结果判断
+--        · 表存在但缺 schedule_id 列 → 视为表结构漂移，**一律拒绝复位**（fail-closed），
+--          因为这时无法判断引用关系，宁可不动数据
 --   5. 复位开关一次性：脚本一进来就把 @demo_refresh 读入 @demo_refresh_run 并立即清零，
 --      中途任何语句失败都不会留下“下次再跑又删一遍”的残留标记。
+--   6. 执行时机：复位会删排班再重写，必须**先停业务服务**（应用/前端不再发起挂号）再执行，
+--      否则并发挂号可能读到已被删除的排班，或挂号在删除与重写之间插入。
 -- 演示 ID 段约定（重要）：
 --   本脚本独占 排班 405-461；账号 1304-1330；科室 303-315；医生 204-230。
 --   462 及以后的排班 ID 留给其它组新增和 AUTO_INCREMENT，任何复位动作都不得越过 461。
@@ -48,7 +53,11 @@ SET @triage_has_schedule := (
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'triage_registration'
        AND COLUMN_NAME = 'schedule_id');
 
--- 统计 405-461 中被挂号引用的排班条数；表不存在时按 0 处理（动态 SQL，避免静态引用报错）
+-- 结构漂移：表已存在但缺 schedule_id 列 → 无法判断引用关系，按失败即安全（fail-closed）处理，
+-- 一律拒绝复位；只有“表根本不存在”（只建 common 的新库）才允许继续初始化。
+SET @triage_schema_drift := IF(@triage_ready = 1 AND @triage_has_schedule = 0, 1, 0);
+
+-- 统计 405-461 中被挂号引用的排班条数；表不存在或结构漂移时按 0 处理（动态 SQL，避免静态引用报错）
 SET @demo_referenced := 0;
 SET @sql := IF(@demo_refresh_run = 1 AND @triage_ready = 1 AND @triage_has_schedule = 1,
     'SET @demo_referenced := (SELECT COUNT(*) FROM triage_registration WHERE schedule_id BETWEEN 405 AND 461)',
@@ -61,6 +70,9 @@ DEALLOCATE PREPARE demo_stmt;
 SELECT CASE
     WHEN @demo_refresh_run = 0
         THEN '安全模式：只补缺，未删除任何排班'
+    WHEN @triage_schema_drift = 1
+        THEN '已拒绝复位：triage_registration 已存在但缺少 schedule_id 列（表结构可能已被改动），'
+             '无法判断排班引用关系，为避免误删，本次未删除任何排班；请先核对表结构后再决定是否复位'
     WHEN @demo_referenced > 0
         THEN CONCAT('已拒绝复位：405-461 中有 ', @demo_referenced,
                     ' 条排班已被挂号记录引用（triage_registration.schedule_id），本次未删除任何排班；'
@@ -68,8 +80,8 @@ SELECT CASE
     ELSE '复位模式：405-461 未被挂号引用，允许删除并按今天窗口重写'
   END AS refresh_decision;
 
--- 只有「复位模式 + 未被任何挂号引用」才清空演示段排班；其余情况不删任何行
-SET @sql := IF(@demo_refresh_run = 1 AND @demo_referenced = 0,
+-- 只有「复位模式 + 表结构正常 + 未被任何挂号引用」才清空演示段排班；其余情况不删任何行
+SET @sql := IF(@demo_refresh_run = 1 AND @triage_schema_drift = 0 AND @demo_referenced = 0,
     'DELETE FROM base_schedule WHERE id BETWEEN 405 AND 461',
     'DO 0');
 PREPARE demo_stmt FROM @sql;

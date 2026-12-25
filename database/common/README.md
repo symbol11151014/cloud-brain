@@ -48,6 +48,7 @@ mysql -h 127.0.0.1 -u root -p --table cloud_hospital < database/common/900_verif
   ```
 
   该模式只会 `DELETE` 掉本脚本独占的 `405-461` 这 57 条演示排班再重写（`462` 及以后归其它组与自增，永不触碰）。
+  **执行前先停业务服务**（后端/前端不再发起挂号），复位属于停机维护动作；脚本能保证「已有挂号不被删」，保证不了并发时序。
 
   删除前脚本会先做**挂号引用保护检查**：`triage_registration.schedule_id` 并没有指向 `base_schedule` 的外键，
   所以靠外键报错兜不住。脚本自己统计 `405-461` 中被挂号记录引用的排班条数：
@@ -55,10 +56,11 @@ mysql -h 127.0.0.1 -u root -p --table cloud_hospital < database/common/900_verif
   - **有引用** → 拒绝整段复位，打印「已拒绝复位：405-461 中有 N 条排班已被挂号记录引用……」，一行都不删，
     其余 `INSERT IGNORE` 照常补缺；
   - **无引用** → 正常删除重写；
-  - 只建 `common` 的空库里 `triage_registration` 还不存在（或表里没有 `schedule_id` 列）时，按“无引用”处理，不报错。
+  - 只建 `common` 的空库里 `triage_registration` 还不存在 → 按「无引用」处理，允许初始化；
+  - 表**已存在但缺 `schedule_id` 列** → 视为表结构漂移，**一律拒绝复位**（fail-closed），无法判断引用时不动数据。
 
-  自测：`pwsh -File database/common/tests/009_reset_guard_test.ps1`（临时库跑完即删，10 项断言，
-  含「真实挂号引用 408 后执行复位被拒」与「清空挂号后复位恢复」）。
+  自测：`pwsh -File database/common/tests/009_reset_guard_test.ps1`（随机临时库，只清理本次自建的那个库，12 项断言，
+  含「表缺列拒绝复位」「真实挂号引用 408 后执行复位被拒」与「清空挂号后复位恢复」）。
 
   另外复位开关是**一次性**的：脚本一进来就把 `@demo_refresh` 读进 `@demo_refresh_run` 并立即清零，
   中途任何语句失败都不会留下“下次再跑又删一遍”的残留标记。
