@@ -426,17 +426,26 @@ async function typeOut(fullText: string) {
 
 async function makeReport() {
   if (!sessionId.value) return
+  // 请求前记录患者与会话：响应返回后校验，期间新建会话/退出登录/切换账号则丢弃旧结果，
+  // 异常分支也不得清除新会话的缓存（组长 PR #15 审查补充意见）
+  const requesterId = currentPatientId()
+  const requestSessionId = sessionId.value
   reportLoading.value = true
   errorMsg.value = ''
   try {
-    summary.value = await getSummary(sessionId.value)
+    const result = await getSummary(requestSessionId)
+    if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
+    summary.value = result
   } catch (error) {
+    // 患者或会话已变化：旧请求的任何结果（含错误提示）都不得影响当前会话
+    if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
     const status = httpStatus(error)
     if (status === 422) {
       // 联调后端约定：症状信息不足时摘要接口返回 422，提示继续对话而非报错。
       errorMsg.value = 'AI 还在收集你的症状信息，请再聊几轮（描述症状、持续时间、伴随情况）后再生成报告。'
     } else if (status === 404) {
       errorMsg.value = '会话不存在或已过期（联调后端重启会清空数据），请点击「新建会话」重新开始。'
+      // 走到这里说明患者与会话均未变化，清的是同一个会话的缓存，安全
       sessionId.value = ''
       clearSessionCache()
     } else {
