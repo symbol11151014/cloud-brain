@@ -137,10 +137,24 @@ function up(event:PointerEvent){
   drag=undefined
 }
 const colors={PASS:'#829bb8',BLOCK:'#db544a',UNKNOWN:'#cd8b23',WARNING:'#cd8b23'}
-const findings=computed(()=>warnings.value.map(p=>({
-  ...p,description:(p.source==='AI 复核'?p.nodes.filter(n=>props.lines.some(x=>x.drugName===n)).join('、'):
-    p.nodes[1]==='同方药品'?[p.nodes[0],p.nodes[2]].join('、'):p.nodes[0])+' · '+p.reason
-})))
+const findings=computed(()=>{
+  const groups:{risk:Trace['risk'];drug:string;entries:{source:string;reason:string}[]}[]=[]
+  for(const path of warnings.value){
+    const names=path.nodes.filter(node=>props.lines.some(line=>line.drugName===node))
+    const drug=names.join('、') || path.nodes[0]
+    const allergy=path.nodes.includes('过敏史') ||
+      (path.source==='AI 复核' && names.length===1 && /过敏/.test(path.reason))
+    const existing=allergy && names.length===1
+      ? groups.find(group=>group.drug===drug && group.risk===path.risk && group.entries.some(entry=>entry.source==='知识库关联' && /过敏/.test(entry.reason)))
+      : undefined
+    const source=path.source==='AI 复核'?'AI 审核':path.nodes.includes('过敏史')?'知识库关联':
+      path.source==='健康资料'?'资料核对':'规则检查'
+    const entry={source,reason:path.reason}
+    if(existing && entry.source==='AI 审核')existing.entries.push(entry)
+    else groups.push({risk:path.risk,drug,entries:[entry]})
+  }
+  return groups
+})
 </script>
 <template>
 <section class="card risk-graph">
@@ -152,7 +166,7 @@ const findings=computed(()=>warnings.value.map(p=>({
        @keydown.home.prevent="customHeight=undefined"></div>
   <div class="graph-head">
     <h2>用药关系图</h2>
-    <span v-if="trace" :class="overallRisk">{{warnings.length?warnings.length+' 项待核对':aiReview?.decision==='PASS'?'AI 检查通过':aiReview?.decision==='UNKNOWN'?'待核对':'关系展示'}}</span>
+    <span v-if="trace" :class="overallRisk">{{findings.length?findings.length+' 项待核对':aiReview?.decision==='PASS'?'AI 检查通过':aiReview?.decision==='UNKNOWN'?'待核对':'关系展示'}}</span>
     <div class="controls">
       <template v-if="paths.length && !folded">
         <div class="switch">
@@ -169,7 +183,7 @@ const findings=computed(()=>warnings.value.map(p=>({
     <p v-else-if="failure">暂时无法读取关系，请重新检查。</p>
     <p v-else-if="!paths.length">{{trace?'暂无关联记录':'正在读取审核依据…'}}</p>
     <div v-else-if="!graph.nodes.length" class="explain">
-      <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b>{{p.description}}</span>
+      <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b><strong class="finding-drug">{{p.drug}}</strong><span v-for="entry in p.entries" :key="entry.source+entry.reason"> · {{entry.source}}：{{entry.reason}}</span></span>
       <span v-if="!findings.length">暂无待核对项</span>
     </div>
     <template v-else>
@@ -201,7 +215,7 @@ const findings=computed(()=>warnings.value.map(p=>({
         </svg>
       </div>
       <div v-if="findings.length" class="explain">
-        <span v-for="(p,i) in findings" :key="i" :title="p.source"><b :class="p.risk">{{labels[p.risk]}}</b>{{p.description}}</span>
+        <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b><strong class="finding-drug">{{p.drug}}</strong><span v-for="entry in p.entries" :key="entry.source+entry.reason"> · {{entry.source}}：{{entry.reason}}</span></span>
       </div>
     </template>
   </template>
@@ -236,6 +250,7 @@ text{font:600 16px 'Microsoft YaHei',sans-serif;text-anchor:middle;dominant-base
 .block text{fill:#b1322a}
 .explain{display:flex;gap:6px 24px;max-height:52px;overflow:auto;border-top:1px solid #edf1f7;padding-top:4px;font-size:13px;color:#385673}
 .explain b{margin-right:7px}
+.finding-drug{color:#174d84}
 .BLOCK{color:#b53630}.UNKNOWN,.WARNING{color:#975500}.PASS{color:#087858}
 @media(max-width:850px){.rx48 .risk-graph{margin-top:12px}}
 </style>

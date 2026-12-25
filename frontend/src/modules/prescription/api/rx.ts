@@ -6,7 +6,7 @@ import type { ApiResponse, PageResult, DiagnosisDTO, PrescriptionDTO, Prescripti
 type Model = components['schemas']
 export type Check = Model['SafetyResult']
 export type AiReview = {decision:'PASS'|'WARNING'|'BLOCK'|'UNKNOWN';findings:{drugs:string[];reason:string}[]}
-export type Match = Model['DrugMatch']
+export type Match = Model['DrugMatch'] & {paths?: Trace['paths']}
 export type Suggestion = Model['DiagnosisSuggestion']
 
 async function call<T>(url:string, method='GET', data?:unknown, key?:string):Promise<T> {
@@ -36,7 +36,7 @@ export const rx={
     '/records?patientId='+patient+'&status=ARCHIVED&pageNum='+page+'&pageSize=10'),
   record:(id:string)=>call<Model['RecordResult']>('/records/'+id),
   manual:(body:{encounterId:string;diagnosisId:string;drugIds:string[]},key:string)=>call<PrescriptionDTO>(base+'/manual-drafts','POST',body,key),
-  rank:(body:CaseInput)=>call<Match[]>(base+'/ai-recommendations','POST',body),
+  rank:(body:CaseInput)=>call<{recommendations:Match[];excluded:Match[]}>(base+'/ai-recommendations/evidence','POST',body),
   compose:(body:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null;usage?:Usage}>(base+'/ai-plan','POST',body,key),
   recompose:(id:string,version:number,input:CaseInput,key:string)=>call<{prescription:PrescriptionDTO;decision:Review|null;usage?:Usage}>(base+'/'+id+'/ai-plan','POST',{version,input},key),
   evidence:(id:string,version:number)=>call<Trace>(base+'/'+id+'/evidence?version='+version),

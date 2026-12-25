@@ -48,14 +48,14 @@ class RxDatabaseTest {
         @Bean HealthProfileQueryApi profiles() { return mock(HealthProfileQueryApi.class); }
         @Bean MedicalRecordQueryApi records() { return mock(MedicalRecordQueryApi.class); }
         @Bean ReceiptPort receipts() {
-            return new ReceiptPort() {
+            return spy(new ReceiptPort() {
                 public <T> Optional<T> replay(long user,String op,String key,Object req,Class<T> type) {
                     return Optional.empty();
                 }
                 public <T> T once(long user,String op,String key,Object req,Class<T> type,Supplier<T> work) {
                     return work.get();
                 }
-            };
+            });
         }
     }
     @Autowired ObjectMapper json;
@@ -68,6 +68,7 @@ class RxDatabaseTest {
     @Autowired EncounterApi visits;
     @Autowired HealthProfileQueryApi profiles;
     @Autowired MedicalRecordQueryApi records;
+    @Autowired ReceiptPort receipts;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     private long dx;
     private PrescriptionItemDTO item(String code) {
@@ -126,6 +127,8 @@ class RxDatabaseTest {
         assertEquals("BLOCK",request(post(path+"/safety-checks"),new Check(601,plan.diagnosisId(),bad)).get("risk").asText());
         var edit=request(put(path+"/"+id),new Edit(1,List.of(item("DEMO-C"))));
         assertEquals(2,edit.get("version").asInt());
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[]}]");
+        assertEquals("PASS",assistant.aiReview(id,2,new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,null,null)).decision());
         when(model.call(any(Prompt.class))).thenReturn(requestSave(id,2));
         var saved=request(post(path+"/"+id+"/confirm"),new Confirm(2,true));
         assertEquals("CONFIRMED",saved.get("status").asText());
@@ -138,12 +141,14 @@ class RxDatabaseTest {
         assertTrue(queries.hasDrafts(601L));
         assertTrue(queries.listConfirmedPrescriptions(601L).isEmpty());
         var v2=workflow.edit(draft.prescriptionId(),new Edit(1,List.of(line)));
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[]}]");
+        assertEquals("PASS",assistant.aiReview(v2.prescriptionId(),2,new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,null,null)).decision());
         var saved=workflow.confirm(v2.prescriptionId(),new Confirm(2,true),"confirm");
-        assertEquals(3,saved.version());
+        assertEquals(2,saved.version());
         var history=workflow.history(saved.prescriptionId());
-        assertEquals(List.of(3,2,1),history.stream().map(v->v.prescription().version()).toList());
-        assertEquals(DrugRisk.BLOCK,history.get(2).evidence().risk());
-        assertEquals(2,history.get(2).prescription().items().size());
+        assertEquals(List.of(2,1),history.stream().map(v->v.prescription().version()).toList());
+        assertEquals(DrugRisk.BLOCK,history.get(1).evidence().risk());
+        assertEquals(2,history.get(1).prescription().items().size());
         assertEquals(DrugRisk.PASS,history.get(0).evidence().risk());
         assertEquals(1,history.get(0).prescription().items().size());
         assertThrows(RxFailure.class,()->workflow.evidence(saved.prescriptionId(),1));
@@ -175,6 +180,8 @@ class RxDatabaseTest {
     }
     @Test void modelCannotSelectAnotherPrescription() {
         var draft=workflow.draft(new Plan(601L,dx),List.of(item("DEMO-A")),"k");
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[]}]");
+        assertEquals("PASS",assistant.aiReview(draft.prescriptionId(),1,new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,null,null)).decision());
         when(model.call(any(Prompt.class))).thenReturn(requestSave(draft.prescriptionId()+1), requestSave(draft.prescriptionId()));
         assertEquals(502,assertThrows(RxFailure.class,()->assistant.save(draft.prescriptionId(),new Confirm(1,true),"x")).status);
         assertTrue(queries.hasDrafts(601L));
@@ -241,10 +248,17 @@ class RxDatabaseTest {
         var input=new RxAssistant.CaseInput(clinical,diagnosis.diagnosisId(),List.of(second.drugId()));
         when(model.call(anyString())).thenReturn(json.writeValueAsString(List.of(
                 new RxAssistant.Decision(second.drugId(),"模拟依据",null,"模拟用量",1,"模拟途径",1,1))));
+        clearInvocations(receipts);
         var updated=assistant.recompose(input,"redo",initial.prescriptionId(),initial.version()).prescription();
         assertEquals(initial.prescriptionId(),updated.prescriptionId());
         assertEquals(initial.version()+1,updated.version());
         assertEquals(second.drugId(),updated.items().get(0).drugId());
+        var bound=List.of(initial.prescriptionId(),initial.version(),input);
+        verify(receipts).once(eq(11L),eq("recomposePrescription"),eq("redo"),eq(bound),eq(PrescriptionDTO.class),any());
+        doReturn(Optional.of(updated)).when(receipts).replay(eq(11L),eq("recomposePrescription"),eq("redo"),eq(bound),eq(PrescriptionDTO.class));
+        reset(model);
+        assertEquals(updated,assistant.recompose(input,"redo",initial.prescriptionId(),initial.version()).prescription());
+        verifyNoInteractions(model);
         assertEquals(409,assertThrows(RxFailure.class,()->assistant.recompose(input,"stale",
                 initial.prescriptionId(),initial.version())).status);
     }
@@ -288,6 +302,40 @@ class RxDatabaseTest {
         var draft=assistant.compose(input,"uncertain-draft").prescription();
         assertEquals(drug.id(),draft.items().get(0).drugId().longValue());
         assertEquals(DrugRisk.UNKNOWN,workflow.check(new Check(601L,dx,draft.items())).risk());
+    }
+
+    @Test void localBlockCannotBeOverriddenByAiPassOrStaleAudit() throws Exception {
+        var first=item("DEMO-A");
+        var second=item("DEMO-B");
+        var draft=workflow.draft(new Plan(601L,dx),List.of(first,second),"blocked-draft");
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        when(model.call(anyString())).thenReturn("[{\"decision\":\"PASS\",\"findings\":[]}]");
+        var result=assistant.aiReview(draft.prescriptionId(),1,clinical);
+        assertEquals("BLOCK",result.decision());
+        assertFalse(result.findings().isEmpty());
+        verify(model,never()).call(anyString());
+        assertEquals("AI_BLOCK",db.latestAuditRisk(draft.prescriptionId(),1));
+        var profile=profiles.getHealthProfile(101L);
+        db.audit(draft.prescriptionId(),1,"AI_PASS",json.writeValueAsString(Map.of("profile",profile,"findings",List.of())));
+        assertEquals(422,assertThrows(RxFailure.class,()->workflow.confirm(draft.prescriptionId(),new Confirm(1,true),"blocked-confirm")).status);
+        assertEquals(PrescriptionStatus.DRAFT,queries.detail(draft.prescriptionId()).status());
+    }
+
+    @Test void aiDraftIdempotencyBindsClinicalDetailsAndSelectedDrugs() throws Exception {
+        var drug=item("DEMO-A");
+        var clinical=new ClinicalInfoDTO(601L,"模拟主诉","模拟病史",null,"模拟检查",null);
+        var input=new RxAssistant.CaseInput(clinical,dx,List.of(drug.drugId()));
+        when(model.call(anyString())).thenReturn(json.writeValueAsString(List.of(
+                new RxAssistant.Decision(drug.drugId(),"模拟依据",null,"模拟用量",1,"模拟途径",1,1))));
+        clearInvocations(receipts);
+        var draft=assistant.compose(input,"bound-draft").prescription();
+        assertNotNull(draft);
+        verify(receipts).replay(eq(11L),eq("draftPrescription"),eq("bound-draft"),eq(input),eq(PrescriptionDTO.class));
+        verify(receipts).once(eq(11L),eq("draftPrescription"),eq("bound-draft"),eq(input),eq(PrescriptionDTO.class),any());
+        var changedClinical=new RxAssistant.CaseInput(new ClinicalInfoDTO(601L,"另一主诉","模拟病史",null,"模拟检查",null),dx,List.of(drug.drugId()));
+        var changedDrug=new RxAssistant.CaseInput(clinical,dx,List.of(item("DEMO-C").drugId()));
+        assertNotEquals(input,changedClinical);
+        assertNotEquals(input,changedDrug);
     }
 
     @Test void aiApprovalIsBoundToPrescriptionVersionAndProfile() {
@@ -396,6 +444,19 @@ class RxDatabaseTest {
         }
     }
     @Test void pathEvaluation() {
+        if(jdbc.queryForObject("select count(*) from rx_drug where drug_code=?",Integer.class,"LAB-482")==0) {
+            var fixture=new org.springframework.core.io.FileSystemResource("src/test/resources/prescription/004_graph_demo.sql");
+            try {
+                var source=java.nio.file.Files.readString(fixture.getFile().toPath()).replace("START TRANSACTION;","").replace("COMMIT;","");
+                jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection->{
+                    org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
+                            new org.springframework.core.io.support.EncodedResource(
+                                    new org.springframework.core.io.ByteArrayResource(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                                    java.nio.charset.StandardCharsets.UTF_8));
+                    return null;
+                });
+            } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
         var graph=new SafetyReview(db);
         var target=db.search("LAB-482").get(0);
         var empty=List.<String>of();
@@ -418,7 +479,7 @@ class RxDatabaseTest {
             if(trace.risk()==sample.expected()) viaGraph++;
             if(labels!=null && labels.contains("云杉片"))
                 assertEquals(List.of("溪桥片","成分 K","云杉片","过敏史"),trace.paths().get(0).nodes());
-            assertEquals(sample.expected(),trace.risk());
+            assertEquals(sample.expected(),trace.risk(),"history="+labels+" paths="+trace.paths());
         }
         System.out.printf("RX evaluation: literal=%d/%d graph=%d/%d%n",direct,examples.size(),viaGraph,examples.size());
     }
