@@ -12,8 +12,10 @@ import com.neuedu.cloudhospital.modules.base.entity.BaseSchedule;
 import com.neuedu.cloudhospital.modules.base.mapper.BaseDoctorMapper;
 import com.neuedu.cloudhospital.modules.base.mapper.BaseScheduleMapper;
 import com.neuedu.cloudhospital.modules.base.service.ScheduleService;
+import com.neuedu.cloudhospital.modules.base.support.ScheduleTimeRule;
 import com.neuedu.cloudhospital.shared.dto.ScheduleDTO;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,9 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     private static final int FACADE_LIMIT = 200;
 
+    /** 列表查询的内存扫描上限：演示库排班是百条量级，一次取回再按时间过滤即可。 */
+    private static final int SCAN_LIMIT = 500;
+
     private final BaseScheduleMapper scheduleMapper;
     private final BaseDoctorMapper doctorMapper;
 
@@ -36,15 +41,10 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     @Override
     public PageResult<ScheduleDTO> page(LocalDate visitDate, Long departmentId, Long doctorId, PageQuery query) {
-        Long total = scheduleMapper.selectCount(Wrappers.<BaseSchedule>lambdaQuery()
-                .eq(BaseSchedule::getVisitDate, visitDate)
-                .eq(BaseSchedule::getDepartmentId, departmentId)
-                .eq(doctorId != null, BaseSchedule::getDoctorId, doctorId));
-        long count = total == null ? 0L : total;
-        if (count == 0) {
-            return ApiResponses.page(List.of(), 0, query.pageNum(), query.pageSize());
-        }
-        List<ScheduleDTO> records = scheduleMapper.selectList(
+        // 过期判断依赖应用时钟（库与应用的时区可能不同），因此不在 SQL 里拼时间条件，
+        // 而是取候选后在内存中按 ScheduleTimeRule 过滤，再按页码切片，保证 total 与 records 一致。
+        LocalDateTime now = LocalDateTime.now();
+        List<ScheduleDTO> bookable = scheduleMapper.selectList(
                         Wrappers.<BaseSchedule>lambdaQuery()
                                 .eq(BaseSchedule::getVisitDate, visitDate)
                                 .eq(BaseSchedule::getDepartmentId, departmentId)
@@ -52,9 +52,14 @@ public class ScheduleServiceImpl implements ScheduleService {
                                 .orderByAsc(BaseSchedule::getDoctorId)
                                 .orderByAsc(BaseSchedule::getTimeSlot)
                                 .orderByAsc(BaseSchedule::getId)
-                                .last(query.limitClause()))
-                .stream().map(BaseConverter::toSchedule).toList();
-        return ApiResponses.page(records, count, query.pageNum(), query.pageSize());
+                                .last("LIMIT " + SCAN_LIMIT))
+                .stream()
+                .filter(schedule -> ScheduleTimeRule.isBookable(schedule.getVisitDate(), schedule.getTimeSlot(), now))
+                .map(BaseConverter::toSchedule)
+                .toList();
+        int from = (int) Math.min(query.offset(), bookable.size());
+        int to = Math.min(from + query.pageSize(), bookable.size());
+        return ApiResponses.page(bookable.subList(from, to), bookable.size(), query.pageNum(), query.pageSize());
     }
 
     @Override
@@ -62,6 +67,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (departmentId == null || visitDate == null) {
             throw BizException.paramInvalid("departmentId 与 visitDate 均不能为空");
         }
+        LocalDateTime now = LocalDateTime.now();
         return scheduleMapper.selectList(
                         Wrappers.<BaseSchedule>lambdaQuery()
                                 .eq(BaseSchedule::getDepartmentId, departmentId)
@@ -69,7 +75,11 @@ public class ScheduleServiceImpl implements ScheduleService {
                                 .orderByAsc(BaseSchedule::getTimeSlot)
                                 .orderByAsc(BaseSchedule::getDoctorId)
                                 .last("LIMIT " + FACADE_LIMIT))
-                .stream().map(BaseConverter::toSchedule).toList();
+                .stream()
+                // 推荐端同样不展示已过期号源，避免 AI 把“约不上”的班次推荐给患者
+                .filter(schedule -> ScheduleTimeRule.isBookable(schedule.getVisitDate(), schedule.getTimeSlot(), now))
+                .map(BaseConverter::toSchedule)
+                .toList();
     }
 
     @Override

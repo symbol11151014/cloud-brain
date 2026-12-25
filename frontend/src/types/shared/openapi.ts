@@ -227,7 +227,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 历史导诊
+         * @description 患者｜仅本人会话，按创建时间、会话编号倒序。未生成摘要时省略 chiefComplaint。
+         */
+        get: operations["listSessions"];
         put?: never;
         /**
          * 创建问诊会话
@@ -1364,6 +1368,31 @@ export interface components {
             expiresIn: number;
             /** @description 用户 */
             user: components["schemas"]["CurrentUserDTO"];
+        };
+        /** @description 历史导诊会话 */
+        SessionHistoryItem: {
+            /**
+             * @description 会话编号
+             * @example 701
+             */
+            sessionId: string;
+            /**
+             * Format: date-time
+             * @description 会话创建时间
+             * @example 2027-01-05T08:30:00+08:00
+             */
+            createdAt: string;
+            /**
+             * @description 会话状态
+             * @example SUMMARIZED
+             * @enum {string}
+             */
+            status: "COLLECTING" | "SUMMARIZED";
+            /**
+             * @description 摘要主诉预览
+             * @example 咳嗽
+             */
+            chiefComplaint?: string;
         };
         /** @description 问诊会话 */
         SessionResult: {
@@ -2644,6 +2673,86 @@ export interface operations {
             422: components["responses"]["Error422"];
             502: components["responses"]["Error502"];
             504: components["responses"]["Error504"];
+        };
+    };
+    listSessions: {
+        parameters: {
+            query?: {
+                /** @description 页码 */
+                pageNum?: number;
+                /** @description 分页大小 */
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": 0,
+                     *       "message": "操作成功",
+                     *       "data": {
+                     *         "records": [
+                     *           {
+                     *             "sessionId": "701",
+                     *             "createdAt": "2027-01-05T08:30:00+08:00",
+                     *             "status": "SUMMARIZED",
+                     *             "chiefComplaint": "咳嗽"
+                     *           }
+                     *         ],
+                     *         "total": 1,
+                     *         "pageNum": 1,
+                     *         "pageSize": 20
+                     *       },
+                     *       "traceId": "test-trace-001"
+                     *     }
+                     */
+                    "application/json": {
+                        /**
+                         * Format: int32
+                         * @example 0
+                         * @enum {integer}
+                         */
+                        code: 0;
+                        /** @example 操作成功 */
+                        message: string;
+                        data: {
+                            records: components["schemas"]["SessionHistoryItem"][];
+                            /**
+                             * Format: int32
+                             * @example 1
+                             */
+                            total: number;
+                            /**
+                             * Format: int32
+                             * @example 1
+                             */
+                            pageNum: number;
+                            /**
+                             * Format: int32
+                             * @example 20
+                             */
+                            pageSize: number;
+                        };
+                        /** @example test-trace-001 */
+                        traceId: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
         };
     };
     createSession: {
