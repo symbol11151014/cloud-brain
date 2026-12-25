@@ -32,9 +32,13 @@ public class InterviewService {
     private final org.springframework.transaction.support.TransactionTemplate writes;
     private final DeepSeekInterview interview;
     private final java.util.Optional<ScheduleAssistant> schedules;
+    private final BookingDialog booking = new BookingDialog();
+    private final org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations;
 
     public InterviewService(InterviewStore store, org.springframework.transaction.PlatformTransactionManager tx,
-            java.util.Optional<DeepSeekInterview> model, java.util.Optional<ScheduleAssistant> schedules) {
+            java.util.Optional<DeepSeekInterview> model, java.util.Optional<ScheduleAssistant> schedules,
+            org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations) {
+        this.registrations = registrations;
         this.store = store;
         this.writes = new org.springframework.transaction.support.TransactionTemplate(tx);
         this.interview = model.orElse(null);
@@ -90,14 +94,28 @@ public class InterviewService {
             throw new Failure(409, 10009, "本次摘要已生成，请新建会话");
         }
         var previous = store.patientHistory(id);
+        String text = content.strip();
+        if (BookingDialog.command(text) && schedules.isPresent()) {
+            return writes.execute(status -> {
+                authorize(id, true);
+                if (!store.patientHistory(id).equals(previous) || store.summary(id).isPresent() != complete) {
+                    throw new Failure(409, 10009, "会话已更新，请刷新记录");
+                }
+                long last = store.latestPatientMessage(id);
+                long current = store.append(id, "PATIENT", text);
+                String response = booking.respond(id, last, text, complete, current, registrations, schedules.get());
+                return store.message(store.append(id, "ASSISTANT", response));
+            });
+        }
+        var options = new java.util.ArrayList<BookingDialog.Option>();
         OfflineTriageInterview.Turn turn;
         if (lookup) {
-            var reply = schedules.map(tool -> tool.answer(content.strip()))
+            var reply = schedules.map(tool -> tool.answer(text, options::addAll))
                     .orElse("当前环境未接入排班，请在挂号页查询。");
             turn = new OfflineTriageInterview.Turn(reply, java.util.Optional.empty());
         } else {
             var messages = new java.util.ArrayList<>(previous.stream()
-                    .filter(text -> !ScheduleAssistant.isLookup(text)).toList());
+                    .filter(message -> !ScheduleAssistant.isLookup(message)).toList());
             messages.add(content.strip());
             turn = interview == null ? new OfflineTriageInterview().next(messages) : interview.next(messages);
         }
@@ -107,7 +125,11 @@ public class InterviewService {
             if (store.summary(id).isPresent() != complete || !store.patientHistory(id).equals(previous)) {
                 throw new Failure(409, 10009, "会话已更新，请刷新记录");
             }
-            store.append(id, "PATIENT", content.strip());
+            long question = store.append(id, "PATIENT", text);
+            if (!options.isEmpty()) {
+                booking.remember(question, new BookingDialog.Pending(java.util.List.copyOf(options), null,
+                        java.time.Instant.now().plusSeconds(300)));
+            }
             long reply = store.append(id, "ASSISTANT", turn.reply());
             turn.summary().ifPresent(value -> store.finish(id, value));
             return store.message(reply);

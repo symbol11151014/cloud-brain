@@ -61,6 +61,11 @@ public class InterviewStore {
         return db.queryForObject("SELECT * FROM triage_message WHERE id=?", MESSAGE, id);
     }
 
+    public long latestPatientMessage(long session) {
+        return db.queryForObject("SELECT COALESCE(MAX(id),0) FROM triage_message WHERE session_id=? AND sender='PATIENT'",
+                Long.class, session);
+    }
+
     public List<String> patientHistory(long session) {
         return db.queryForList("SELECT content FROM triage_message WHERE session_id=? " +
                 "AND sender='PATIENT' ORDER BY created_at,id", String.class, session);
