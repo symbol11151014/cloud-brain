@@ -84,7 +84,9 @@ public class DeepSeekInterview {
                     不诊断、不提供用药建议。不确定、需要人工介入或无匹配时返回 {"department":null}。
                     只返回 JSON：{"department":"科室原名"}。
                     """ + json.writeValueAsString(input));
-            var name = json.readTree(result).path("department");
+            var response = TriageSafety.object(json, result);
+            if (response.size() != 1) throw new IllegalArgumentException();
+            var name = response.path("department");
             if (name.isNull()) return Optional.empty();
             if (!name.isTextual() || !catalog.containsKey(name.textValue())) throw new IllegalArgumentException();
             return Optional.of(name.textValue());
@@ -104,7 +106,10 @@ public class DeepSeekInterview {
         }
         try {
             var input = history.stream().map(s -> s.replaceAll("[0-9]{7,}|[^\\s@]+@[^\\s@]+", "[隐去]")).toList();
-            var result = json.readTree(call.apply(PROMPT + json.writeValueAsString(input)));
+            var result = TriageSafety.object(json, call.apply(PROMPT + json.writeValueAsString(input)));
+            if (result.size() != ("DONE".equals(result.path("action").textValue()) ? 4 : 1)) {
+                throw new IllegalArgumentException();
+            }
             String question = switch (result.path("action").asText()) {
                 case "COMPLAINT" -> "请描述最困扰您的不适。";
                 case "DURATION" -> "这种不适持续多久了？不确定也可以说不清楚。";
@@ -131,13 +136,16 @@ public class DeepSeekInterview {
         } catch (Exception ex) {
             LoggerFactory.getLogger(DeepSeekInterview.class).warn("triage.deepseek: offline fallback ({})",
                     ex.getClass().getSimpleName());
-            return offline.next(history);
+            var fallback = offline.next(history);
+            return new OfflineTriageInterview.Turn("智能问诊暂不可用，已切换为离线问诊。"
+                    + fallback.reply(), fallback.summary());
         }
     }
 
     private String excerpt(List<String> input, com.fasterxml.jackson.databind.JsonNode node) {
         String value = node.textValue();
         if (value == null || value.isBlank() || value.length() > 120 || value.contains("[隐去]")
+                || value.chars().anyMatch(Character::isISOControl) || TriageSafety.instruction(value)
                 || input.stream().noneMatch(s -> s.contains(value))) throw new IllegalArgumentException();
         return value;
     }

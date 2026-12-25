@@ -29,6 +29,7 @@ public class ScheduleAssistant {
     private final DoctorQueryApi directory;
     private final ChatModel model;
     private final Clock clock;
+    private static final ObjectMapper TOOL_JSON = new ObjectMapper();
 
     @Autowired
     public ScheduleAssistant(DoctorQueryApi directory, ObjectMapper json,
@@ -45,8 +46,12 @@ public class ScheduleAssistant {
         this.clock = clock;
     }
 
+    static boolean requestsHelp(String text) {
+        return HELP.matcher(text).find();
+    }
+
     static boolean isLookup(String text) {
-        return !HELP.matcher(text).find() && (LOOKUP.matcher(text).find() || BookingDialog.command(text.strip()));
+        return !requestsHelp(text) && (LOOKUP.matcher(text).find() || BookingDialog.command(text.strip()));
     }
 
     boolean stillAvailable(BookingDialog.Option option) {
@@ -86,12 +91,11 @@ public class ScheduleAssistant {
             if (calls.size() != 1) return CLARIFY;
             var call = calls.get(0);
             // 只允许执行本轮绑定的只读工具，不向患者展示模型自由文本。
-            for (var callback : options.getToolCallbacks()) {
-                if (callback.getToolDefinition().name().equals(call.name())) {
-                    callback.call(call.arguments());
-                    break;
-                }
-            }
+            var args = TriageSafety.object(TOOL_JSON, call.arguments());
+            if ("listDepartments".equals(call.name()) && args.isEmpty()) return tools.listDepartments();
+            if (!"queryAvailableDoctors".equals(call.name()) || args.size() != 2
+                    || !args.path("departmentId").isTextual() || !args.path("visitDate").isTextual()) return CLARIFY;
+            tools.queryAvailableDoctors(args.get("departmentId").textValue(), args.get("visitDate").textValue());
             if (!tools.options.isEmpty()) offer.accept(List.copyOf(tools.options));
             return tools.reply == null ? CLARIFY : tools.reply;
         } catch (Exception ex) {

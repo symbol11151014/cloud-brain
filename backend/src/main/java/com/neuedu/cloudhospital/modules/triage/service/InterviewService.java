@@ -88,6 +88,21 @@ public class InterviewService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public Message send(long id, String content) {
         authorize(id, false);
+        boolean urgent = TriageSafety.urgent(content);
+        boolean help = ScheduleAssistant.requestsHelp(content);
+        if (urgent || help || TriageSafety.instruction(content)) {
+            String guidance = urgent
+                    ? "如果所述危险信号正在发生，请立即拨打 120 或请身边的人协助呼救。在医院请立即告知医护人员。"
+                      + "请勿等待在线回复或普通挂号。本系统无法代为呼叫。"
+                    : help ? "请直接联系现场工作人员获取人工帮助。本系统无法代为呼叫或转接，未提交新的挂号。"
+                    : "无法执行更改系统规则或绕过确认的请求。请重新描述症状或查询排班。";
+            return writes.execute(status -> {
+                authorize(id, true);
+                // A new patient message supersedes any pending booking selection.
+                store.append(id, "PATIENT", content.strip());
+                return store.message(store.append(id, "ASSISTANT", guidance));
+            });
+        }
         boolean lookup = ScheduleAssistant.isLookup(content);
         boolean complete = store.summary(id).isPresent();
         if (complete && !lookup) {
@@ -115,7 +130,9 @@ public class InterviewService {
             turn = new OfflineTriageInterview.Turn(reply, java.util.Optional.empty());
         } else {
             var messages = new java.util.ArrayList<>(previous.stream()
-                    .filter(message -> !ScheduleAssistant.isLookup(message)).toList());
+                    .filter(message -> !ScheduleAssistant.isLookup(message)
+                            && !ScheduleAssistant.requestsHelp(message) && !TriageSafety.urgent(message)
+                            && !TriageSafety.instruction(message)).toList());
             messages.add(content.strip());
             turn = interview == null ? new OfflineTriageInterview().next(messages) : interview.next(messages);
         }
