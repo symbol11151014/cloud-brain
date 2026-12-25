@@ -57,6 +57,18 @@ public class InterviewService {
         }
     }
 
+    /** 挂号服务用受信患者身份核验导诊会话归属，不能把无效会话降级成直接挂号。 */
+    public void verifyOwnership(long sessionId, long patientId) {
+        if (sessionId <= 0 || patientId <= 0) {
+            throw new Failure(400, 10001, "会话编号或患者编号无效");
+        }
+        long owner = store.owner(sessionId, false)
+                .orElseThrow(() -> new Failure(404, 10004, "导诊会话不存在"));
+        if (owner != patientId) {
+            throw new Failure(403, 20003, "无权使用该导诊会话挂号");
+        }
+    }
+
     @Transactional
     public Session create() {
         long patient = patient();
