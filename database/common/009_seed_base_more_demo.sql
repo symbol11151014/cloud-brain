@@ -1,58 +1,67 @@
 -- 009_seed_base_more_demo.sql
 -- 维护方：第一组（公共基础服务）　轮次：第二轮（AI 核心 / Tool Calling 联调）
 -- 内容：在 008 的基础上增量扩充演示数据，供 AI 科室匹配、医生推荐、排班与余号工具调用使用。
---       不改 008，也不改任何已合并脚本；本脚本只新增/更新演示编号段内的数据，可重复执行。
--- 规模：科室 10 → 15（新增 303-315），医生 20 → 30（新增 204-230），
---       排班 405 起新增，覆盖未来 1-7 天，另加“今天”的过期/有效对照班次。
--- 幂等与跨天重跑：
---   1. 全部 INSERT ... ON DUPLICATE KEY UPDATE（MySQL 8.0.19+ 行别名写法），编号固定，
---      重跑不会因主键冲突失败，也不会打断其它组引用 20x / 30x / 40x 编号的外键。
---   2. 排班用相对日期；跨天重跑前先把 405-599 段整体后移 30 天再写回，
---      避免 (doctor_id, visit_date, time_slot) 唯一键在日期平移时撞车。
---   3. 只碰演示编号段：账号 1304-1330、科室 303-315、医生 204-230、排班 405-499。
+--       不改 008，也不改任何已合并脚本；只动演示编号段：账号 1304-1330、科室 303-315、
+--       医生 204-230、排班 405-461。
+-- 规模：科室 10 → 15、医生 20 → 30、排班 40 → 61（今天到 +7 天）、账号 23 → 33。
+--
+-- 重复执行的语义（重要）：
+--   1. 科室 / 医生 / 账号：ON DUPLICATE KEY UPDATE 只刷新文案字段（名称、职称、擅长、简介、口令摘要），
+--      不改编号、不改关联，重跑安全。
+--   2. 排班：INSERT IGNORE。**已存在的排班行一律不更新**，因此隔天重跑
+--        · 不会把已经扣减的号源复位（remaining_quota 保持现状）
+--        · 不会改动已被挂号引用的排班日期（visit_date 保持现状）
+--      只补库里缺的行（例如别人只跑了 008 没跑 009）。
+--   3. 需要把演示段排班“重置到今天到 +7 天窗口、余号复位成预设形态”时，必须显式声明：
+--        SET @demo_refresh := 1;
+--        SOURCE .../009_seed_base_more_demo.sql;
+--      该模式下会先删除 405-599 段的演示排班再重写 —— 只允许在演示库 / 独立联调库用，
+--      若已有挂号外键引用这些排班，DELETE 会直接报错（这正是我们想要的安全行为）。
 -- 号源形态（固定保留，供联调断言）：
---   满号 remaining=0、只剩一号 remaining=1、正常有号 remaining>=2；今天另有已过期与未过期各一条。
+--   满号 remaining=0（402/416/434/452）、只剩一号 remaining=1（403/420/439/457）、
+--   其余正常有号；405-407 是“今天”的对照班次，用于验证时段截止规则。
 SET NAMES utf8mb4;
 
-UPDATE base_schedule
-   SET visit_date = visit_date - INTERVAL 30 DAY
- WHERE id BETWEEN 405 AND 599;
+-- 默认 0：安全模式（只补缺）；显式 SET @demo_refresh := 1 才进入重置模式
+SET @demo_refresh := IFNULL(@demo_refresh, 0);
 
+-- 只有重置模式才清空演示段排班；安全模式下这一句不删任何行
+DELETE FROM base_schedule WHERE @demo_refresh = 1 AND id BETWEEN 405 AND 599;
 -- 口令与 008 一致：demo-only 的 BCrypt 摘要，全部演示账号共用
 INSERT INTO sys_user (id, username, password_hash, enabled) VALUES
-    (1304, 'cardio_doctor2 ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1305, 'resp_doctor1   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1306, 'resp_doctor2   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1307, 'gastro_doctor1 ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1308, 'gastro_doctor2 ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1309, 'neuro_doctor1  ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1310, 'neuro_doctor2  ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1311, 'endo_doctor1   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1312, 'endo_doctor2   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1313, 'surg_doctor1   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1314, 'surg_doctor2   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1315, 'ortho_doctor1  ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1316, 'ortho_doctor2  ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1317, 'ped_doctor1    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1318, 'ped_doctor2    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1319, 'derm_doctor1   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1320, 'derm_doctor2   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1321, 'ent_doctor1    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1322, 'ent_doctor2    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1323, 'oph_doctor1    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1324, 'oph_doctor2    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1325, 'dent_doctor1   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1326, 'dent_doctor2   ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1327, 'tcm_doctor1    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1328, 'tcm_doctor2    ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1329, 'rehab_doctor1  ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
-    (1330, 'rehab_doctor2  ', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1) AS new
+    (1304, 'cardio_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1305, 'resp_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1306, 'resp_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1307, 'gastro_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1308, 'gastro_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1309, 'neuro_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1310, 'neuro_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1311, 'endo_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1312, 'endo_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1313, 'surg_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1314, 'surg_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1315, 'ortho_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1316, 'ortho_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1317, 'ped_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1318, 'ped_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1319, 'derm_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1320, 'derm_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1321, 'ent_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1322, 'ent_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1323, 'oph_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1324, 'oph_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1325, 'dent_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1326, 'dent_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1327, 'tcm_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1328, 'tcm_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1329, 'rehab_doctor1', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
+    (1330, 'rehab_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1) AS new
 ON DUPLICATE KEY UPDATE
     username = new.username,
     password_hash = new.password_hash,
     enabled = new.enabled;
 
-INSERT INTO sys_user_role (user_id, role_id) VALUES
+INSERT IGNORE INTO sys_user_role (user_id, role_id) VALUES
     (1304, 2),
     (1305, 2),
     (1306, 2),
@@ -79,32 +88,30 @@ INSERT INTO sys_user_role (user_id, role_id) VALUES
     (1327, 2),
     (1328, 2),
     (1329, 2),
-    (1330, 2) AS new
-ON DUPLICATE KEY UPDATE role_id = new.role_id;
+    (1330, 2);
 
--- 15 个科室：description 写清主要诊疗范围，供大模型做科室匹配（301/302 顺便补全描述）
+-- 301/302 只补详细简介（不动 008 的编号与 code）；303-315 是本轮新增科室
 INSERT INTO base_department (id, code, name, description) VALUES
-    (301, 'GP',     '全科门诊',   '常见病、多发病的首诊与慢病随访；感冒发热、乏力、血压血糖复查、健康咨询，不确定挂哪个科时先来这里'),
-    (302, 'CARD',   '心血管内科', '高血压、冠心病、心绞痛、心律失常、心力衰竭、血脂异常；胸闷胸痛、心悸、活动后气短'),
-    (303, 'RESP',   '呼吸内科',   '咳嗽咳痰、发热、哮喘、慢阻肺、肺炎、肺结节、支气管炎；长期吸烟者筛查与呼吸道慢病管理'),
-    (304, 'GASTRO', '消化内科',   '反酸烧心、腹痛腹胀、恶心呕吐、腹泻便秘、胃炎胃溃疡、肝胆疾病、肠易激综合征'),
-    (305, 'NEURO',  '神经内科',   '头痛、头晕眩晕、失眠、肢体麻木无力、面瘫、脑血管病（脑梗/脑出血）二级预防、帕金森病、癫痫'),
-    (306, 'ENDO',   '内分泌科',   '血糖异常与糖尿病、甲状腺结节/甲亢/甲减、肥胖、高尿酸痛风、骨质疏松、月经紊乱相关内分泌问题'),
-    (307, 'SURG',   '普外科',     '腹痛急腹症、胆囊结石、疝气、阑尾炎、甲状腺及乳腺肿块、体表肿物、术后换药拆线'),
-    (308, 'ORTHO',  '骨科',       '颈肩腰腿痛、关节疼痛、腰椎间盘突出、骨折与扭伤、运动损伤、骨质疏松、足踝疼痛'),
-    (309, 'PED',    '儿科',       '儿童发热咳嗽、腹泻呕吐、皮疹、生长发育迟缓、营养与喂养问题、疫苗与儿保咨询'),
-    (310, 'DERM',   '皮肤科',     '皮疹瘙痒、湿疹、荨麻疹、痤疮、脱发、色斑、真菌感染（癣、脚气）、疣与皮肤肿物'),
-    (311, 'ENT',    '耳鼻喉科',   '鼻塞流涕、过敏性鼻炎、鼻窦炎、咽痛扁桃体炎、中耳炎、耳鸣听力下降、打鼾与声音嘶哑'),
-    (312, 'OPH',    '眼科',       '眼红眼痒、干眼、结膜炎、视力下降、白内障、青光眼、飞蚊症、儿童近视与验光'),
-    (313, 'DENT',   '口腔科',     '牙痛、龋齿、牙髓炎、牙周炎牙龈出血、口腔溃疡、智齿拔除、缺牙修复与种植咨询'),
-    (314, 'TCM',    '中医科',     '体质调理、脾胃虚弱、失眠、慢性疲劳、颈肩腰腿痛、咳嗽久不愈、月经不调；中药与针灸推拿'),
-    (315, 'REHAB',  '康复医学科', '术后康复、骨折后功能训练、卒中后偏瘫与吞咽障碍、运动损伤恢复、颈腰痛理疗与体态矫正') AS new
+    (301, 'GP', '全科门诊', '常见病、多发病的首诊与慢病随访；感冒发热、乏力、血压血糖复查、健康咨询，不确定挂哪个科时先来这里'),
+    (302, 'CARD', '心血管内科', '高血压、冠心病、心绞痛、心律失常、心力衰竭、血脂异常；胸闷胸痛、心悸、活动后气短'),
+    (303, 'RESP', '呼吸内科', '咳嗽咳痰、发热、哮喘、慢阻肺、肺炎、肺结节、支气管炎；长期吸烟者筛查与呼吸道慢病管理'),
+    (304, 'GASTRO', '消化内科', '反酸烧心、腹痛腹胀、恶心呕吐、腹泻便秘、胃炎胃溃疡、肝胆疾病、肠易激综合征'),
+    (305, 'NEURO', '神经内科', '头痛、头晕眩晕、失眠、肢体麻木无力、面瘫、脑血管病（脑梗/脑出血）二级预防、帕金森病、癫痫'),
+    (306, 'ENDO', '内分泌科', '血糖异常与糖尿病、甲状腺结节/甲亢/甲减、肥胖、高尿酸痛风、骨质疏松、月经紊乱相关内分泌问题'),
+    (307, 'SURG', '普外科', '腹痛急腹症、胆囊结石、疝气、阑尾炎、甲状腺及乳腺肿块、体表肿物、术后换药拆线'),
+    (308, 'ORTHO', '骨科', '颈肩腰腿痛、关节疼痛、腰椎间盘突出、骨折与扭伤、运动损伤、骨质疏松、足踝疼痛'),
+    (309, 'PED', '儿科', '儿童发热咳嗽、腹泻呕吐、皮疹、生长发育迟缓、营养与喂养问题、疫苗与儿保咨询'),
+    (310, 'DERM', '皮肤科', '皮疹瘙痒、湿疹、荨麻疹、痤疮、脱发、色斑、真菌感染（癣、脚气）、疣与皮肤肿物'),
+    (311, 'ENT', '耳鼻喉科', '鼻塞流涕、过敏性鼻炎、鼻窦炎、咽痛扁桃体炎、中耳炎、耳鸣听力下降、打鼾与声音嘶哑'),
+    (312, 'OPH', '眼科', '眼红眼痒、干眼、结膜炎、视力下降、白内障、青光眼、飞蚊症、儿童近视与验光'),
+    (313, 'DENT', '口腔科', '牙痛、龋齿、牙髓炎、牙周炎牙龈出血、口腔溃疡、智齿拔除、缺牙修复与种植咨询'),
+    (314, 'TCM', '中医科', '体质调理、脾胃虚弱、失眠、慢性疲劳、颈肩腰腿痛、咳嗽久不愈、月经不调；中药与针灸推拿'),
+    (315, 'REHAB', '康复医学科', '术后康复、骨折后功能训练、卒中后偏瘫与吞咽障碍、运动损伤恢复、颈腰痛理疗与体态矫正') AS new
 ON DUPLICATE KEY UPDATE
-    code = new.code,
     name = new.name,
     description = new.description;
 
--- 30 名医生：每科室 2 名，同科室两人擅长方向互补（供个性化推荐）
+-- 204-230 本轮新增，每个科室 2 名，同科室两人擅长互补
 INSERT INTO base_doctor (id, user_id, department_id, name, title, specialty) VALUES
     (204, 1304, 302, '李文涛', '副主任医师', '冠心病介入治疗、心律失常与支架术后随访'),
     (205, 1305, 303, '赵敏', '主治医师', '慢性咳嗽、支气管哮喘、慢阻肺长期管理'),
@@ -134,20 +141,17 @@ INSERT INTO base_doctor (id, user_id, department_id, name, title, specialty) VAL
     (229, 1329, 315, '唐宁', '主治医师', '运动损伤、术后功能训练、颈腰痛理疗'),
     (230, 1330, 315, '费阳', '副主任医师', '卒中后偏瘫、吞咽障碍、骨折后康复') AS new
 ON DUPLICATE KEY UPDATE
-    user_id = new.user_id,
     department_id = new.department_id,
     name = new.name,
     title = new.title,
     specialty = new.specialty;
 
--- 排班：401-404 由 008 提供，本脚本从 405 起。
--- 每名医生一个上午班 + 一个下午班，分布在未来 1-7 天；另外给“今天”留 3 条用于验证时段截止规则。
--- 405-407 为今天的对照班次：405 上午（11:30 后过期，查询端应隐藏）、406 下午（16:30 前可约）、
--- 407 呼吸内科上午（同样会过期），用来验证“同一天上午的号下午查不到”。
-INSERT INTO base_schedule (id, doctor_id, department_id, visit_date, time_slot, quota, remaining_quota) VALUES
-    (405, 201, 301, CURDATE(), 'MORNING',   10, 5),
-    (406, 201, 301, CURDATE(), 'AFTERNOON',  8, 8),
-    (407, 205, 303, CURDATE(), 'MORNING',    6, 3),
+-- 排班 405-461：INSERT IGNORE —— 已存在的行（含已扣减的余号、已有挂号引用的日期）一律不动，
+-- 只补库里缺的行。需要把演示段整体重置到今天窗口时，先 SET @demo_refresh := 1 再执行本脚本。
+INSERT IGNORE INTO base_schedule (id, doctor_id, department_id, visit_date, time_slot, quota, remaining_quota) VALUES
+    (405, 201, 301, CURDATE(), 'MORNING', 10, 5),
+    (406, 201, 301, CURDATE(), 'AFTERNOON', 8, 8),
+    (407, 205, 303, CURDATE(), 'MORNING', 6, 3),
     (408, 204, 302, CURDATE() + INTERVAL 1 DAY, 'MORNING', 8, 7),
     (409, 204, 302, CURDATE() + INTERVAL 4 DAY, 'AFTERNOON', 6, 5),
     (410, 205, 303, CURDATE() + INTERVAL 2 DAY, 'MORNING', 10, 8),
@@ -201,11 +205,9 @@ INSERT INTO base_schedule (id, doctor_id, department_id, visit_date, time_slot, 
     (458, 229, 315, CURDATE() + INTERVAL 5 DAY, 'MORNING', 10, 8),
     (459, 229, 315, CURDATE() + INTERVAL 1 DAY, 'AFTERNOON', 8, 6),
     (460, 230, 315, CURDATE() + INTERVAL 6 DAY, 'MORNING', 12, 9),
-    (461, 230, 315, CURDATE() + INTERVAL 2 DAY, 'AFTERNOON', 10, 7) AS new
-ON DUPLICATE KEY UPDATE
-    doctor_id = new.doctor_id,
-    department_id = new.department_id,
-    visit_date = new.visit_date,
-    time_slot = new.time_slot,
-    quota = new.quota,
-    remaining_quota = new.remaining_quota;
+    (461, 230, 315, CURDATE() + INTERVAL 2 DAY, 'AFTERNOON', 10, 7);
+
+-- 执行结果回显（方便确认是「补缺」还是「重置」）
+SELECT CONCAT('009 done / refresh=', @demo_refresh, ' / 排班 ', COUNT(*), ' 条') AS result
+  FROM base_schedule WHERE id BETWEEN 405 AND 461;
+
