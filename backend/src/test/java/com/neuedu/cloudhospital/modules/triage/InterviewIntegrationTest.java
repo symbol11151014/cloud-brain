@@ -110,6 +110,26 @@ class InterviewIntegrationTest {
     }
 
     @Test
+    void sessionHistoryIsScopedAndStable() throws Exception {
+        login(808);
+        mvc.perform(get(ROOT)).andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        db.update("INSERT INTO triage_session(id,patient_id,created_at,status) VALUES " +
+                "(801,808,'2026-12-25 08:00:00','SUMMARIZED'),(802,808,'2026-12-25 08:00:00','COLLECTING')");
+        db.update("INSERT INTO triage_summary(session_id,chief_complaint,symptoms) VALUES (801,'鼻塞',JSON_ARRAY('鼻塞'))");
+        mvc.perform(get(ROOT + "?pageSize=1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.records[0].sessionId").value("802"))
+                .andExpect(jsonPath("$.data.records[0].chiefComplaint").doesNotExist());
+        mvc.perform(get(ROOT + "?pageSize=1&pageNum=2")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].chiefComplaint").value("鼻塞"));
+        login(809);
+        mvc.perform(get(ROOT + "?patientId=808")).andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(get(ROOT + "?pageSize=101")).andExpect(status().isBadRequest());
+        logout();
+        mvc.perform(get(ROOT)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void invalidInput() throws Exception {
         String path = create() + "/messages";
         mvc.perform(post(path).contentType("application/json").content("{\"content\":\" \"}"))
