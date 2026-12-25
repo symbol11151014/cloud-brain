@@ -1,0 +1,44 @@
+.base { color:#203a49; font:15px/1.65 "Microsoft YaHei",system-ui,sans-serif; min-height:100vh; margin:-8px; background:#f1f6f7; padding:28px max(4vw,calc(50vw - 590px)); }
+.base * { box-sizing:border-box }
+header,form,.actions,.line { display:flex; align-items:center; gap:12px }
+header { justify-content:space-between; margin-bottom:24px; flex-wrap:wrap }
+.brand span { display:grid; place-items:center; width:46px; height:46px; font-size:24px; background:#147269; color:white; border-radius:14px }
+h1,h2,h3,p { margin:0 }
+h1 { font-size:24px; line-height:1.3 }
+h2 { font-size:18px; margin-bottom:12px }
+h3,small { font-size:13px; color:#58717e; font-weight:500 }
+h3,.actions,.line { margin-top:16px }
+p { margin-bottom:12px }
+.banner { position:sticky; top:8px; background:#dcf4eb; color:#085744; padding:12px 18px; border-radius:10px; z-index:2 }
+.error { background:#ffeddf; color:#922d18 }
+.layout { display:grid; grid-template-columns:300px minmax(0,1fr); gap:22px }
+section,nav { background:white; padding:22px; border:1px solid #dce8ec; border-radius:14px; margin-bottom:16px; overflow-wrap:anywhere }
+nav { justify-content:space-between; flex-wrap:wrap; color:#627884; font-size:14px; padding-block:14px }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:14px }
+input,button { font:inherit; color:inherit; padding:9px 12px; background:#fbfdfe; border:1px solid #c9dce0; border-radius:8px; max-width:100% }
+input { width:100%; min-width:0 }
+input:focus { outline:2px solid #60b6aa }
+label { display:block }
+label input { margin-top:5px }
+button { color:#08665d; font-weight:600; cursor:pointer; background:#eff9f6; white-space:nowrap }
+button:hover:enabled { border-color:#147269 }
+.primary { background:#116e65; color:white; border-color:#116e65 }
+.primary:hover:enabled { background:#09534b }
+button:disabled { opacity:.52; cursor:default }
+.row { width:100%; text-align:left; margin-top:6px; white-space:normal }
+.row:disabled { color:#58717e }
+.selected { border-color:#147269; background:#e7f4f0 }
+.entry { display:grid; gap:6px; justify-items:start; text-align:left; padding:16px; margin:0 }
+.entry strong { font-size:16px }
+.entry small { font-weight:400 }
+dl { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:12px 0 0 }
+dt { color:#58717e; font-size:13px }
+dd { margin:0 }
+.blank { padding:70px 24px; text-align:center; color:#58717e }
+.actions { justify-content:flex-end; flex-wrap:wrap }
+@media(max-width:800px) {
+  .layout,.grid { grid-template-columns:1fr }
+  .layout { gap:0 }
+  section,nav { padding:16px }
+  header,.line { gap:6px }
+}
