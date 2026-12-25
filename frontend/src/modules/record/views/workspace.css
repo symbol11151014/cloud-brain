@@ -31,6 +31,9 @@ button:hover:enabled { border-color:#147269 }
 button:disabled { opacity:.52; cursor:default }
 input[type=checkbox] { width:18px; height:18px; accent-color:#116e65; margin:0 }
 .row { width:100%; text-align:left; margin-top:6px; white-space:normal }
+.row[aria-current="true"] { color:white; background:#116e65 }
+/* 手机上优先展示跳转目标，历史列表仍在详情下方。 */
+@media(max-width:800px) { .patient .layout > article { grid-row:1 } }
 .actions { justify-content:flex-end; flex-wrap:wrap }
 .large { min-height:245px }
 /* 保留诊疗原文的分行，同时允许过长的文字在卡片内换行。 */

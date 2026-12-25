@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { records, desk, type Content, type Citation, type State, type Report, type Source, type EventRow, type S, type Revision, type HistoryDigest } from '../api/records'
 import RevisionCompare from '../components/RevisionCompare.vue'
 
 const route = useRoute()
+const router = useRouter()
 const drawer=ref<'history'|'tools'>()
 const demo=location.host==='127.0.0.1:18043'
 // 输入框里的编号可以随时改动。实际读写使用载入成功后的 visit，避免误写到别的就诊。
@@ -15,6 +16,8 @@ const visit = ref<S['EncounterDTO']>()
 const profile = ref<S['HealthProfileDTO']>()
 const history = ref<S['MedicalRecordSummaryDTO'][]>([])
 const preview = ref<S['RecordResult']>()
+const patientReady = ref(false)
+const locating = ref(false)
 const flow = ref<S['WorkflowResult']>()
 const note = ref<S['NoteResult']>()
 const record = ref<S['RecordResult']>()
@@ -92,6 +95,58 @@ function apply(r: S['RecordResult']) {
   reviewed.value = false
 }
 
+// 就诊号不是病历号。仅从登录患者本人的归档列表中取得病历号，详情还要再次核对归属。
+watch([patientReady, () => route.query.encounterId], async ([ready, id], _, onCleanup) => {
+  if (!ready || user.value?.role !== 'PATIENT') return
+  const patientId = user.value.patientId
+  preview.value = undefined
+  notice.value = error.value = ''
+  if (id === undefined) return
+  if (typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id)) {
+    notice.value = '就诊编号无效，请从历史列表选择病历。'
+    return
+  }
+  const row = history.value.find(item => item.encounterId === id)
+  if (!row) {
+    notice.value = '该次就诊暂无可查看的已归档病历。'
+    return
+  }
+  // 同页切换就诊时，先前请求即使更晚返回，也不能覆盖当前病历。
+  let active = true
+  locating.value = true
+  onCleanup(() => { active = false; locating.value = false })
+  try {
+    const detail = await records.detail(row.recordId)
+    if (!active) return
+    const s = detail.summary
+    if (s.patientId !== patientId || s.encounterId !== id || s.recordId !== row.recordId || s.status !== 'ARCHIVED') {
+      error.value = '病历信息不匹配，已停止展示。'
+      return
+    }
+    preview.value = detail
+  } catch (e) {
+    if (!active) return
+    if (isAxiosError(e) && [401, 403].includes(e.response?.status ?? 0)) {
+      patientReady.value = false
+      history.value = []
+      error.value = '访问权限已失效，请重新登录。'
+    } else error.value = '病历详情加载失败，请稍后重试。'
+  } finally {
+    if (active) locating.value = false
+  }
+})
+
+function selectRecord(row?: S['MedicalRecordSummaryDTO']) {
+  if (user.value?.role === 'PATIENT') {
+    if (row && row.encounterId === route.query.encounterId) {
+      if (!preview.value) void run(load)
+      return
+    }
+    void router.replace({ query: { ...route.query, encounterId: row?.encounterId }, hash: route.hash })
+  } else if (row) void run(async () => { preview.value = await records.detail(row.recordId) })
+  else preview.value = undefined
+}
+
 // 患者进入自己的病历列表。医生有病历就恢复原稿，没有才尝试预填导诊主诉。
 async function load() {
   if(writing) await writing
@@ -107,14 +162,18 @@ async function load() {
   digest.value = undefined
   intent.value = ''
   rule.value = 'STANDARD'
+  patientReady.value = false
   history.value = []
   assessment.value = ''
   keys.clear()
   completionFailed.value = false
   const me = await records.me()
   user.value = me
-  if (me.role === 'PATIENT' && me.patientId) {
-    history.value = await records.history(me.patientId)
+  if (me.role === 'PATIENT') {
+    if (!me.patientId) throw new Error('未获取患者身份，请重新登录。')
+    history.value = (await records.history(me.patientId))
+      .filter(row => row.status === 'ARCHIVED' && row.patientId === me.patientId)
+    patientReady.value = true
     return
   }
   if (!entered.value) return
@@ -464,7 +523,7 @@ onMounted(() => run(load))
 </script>
 
 <template>
-  <main class="emr" :aria-busy="busy">
+  <main class="emr" :aria-busy="busy || locating" :class="{ patient: patientReady && preview }">
     <header>
 
       <div class="brand"><span>✚</span><div><small>云脑诊疗　/　门诊工作台</small><h1>病历助手</h1></div></div>
@@ -477,8 +536,8 @@ onMounted(() => run(load))
         <button class="primary" :disabled="busy">载入就诊</button>
       </form>
     </header>
-    <p v-if="busy || error || notice" class="banner" :class="{ error }" role="status">
-      {{ busy ? '正在处理，请稍候…' : error || notice }}
+    <p v-if="busy || locating || error || notice" class="banner" :class="{ error }" role="status">
+      {{ busy || locating ? '正在处理，请稍候…' : error || notice }}
     </p>
     <div class="mobile" v-if="doctor && visit">
       <button @click="drawer=drawer==='history'?undefined:'history'">资料与历史</button>
@@ -520,7 +579,8 @@ onMounted(() => run(load))
           <h2>病历列表 <small>{{ history.length }} 份</small></h2>
           <p v-if="!history.length">暂无可显示病历</p>
           <button v-for="row in history" :key="row.recordId" class="row" :disabled="busy"
-            @click="run(async () => { preview = await records.detail(row.recordId) })">
+            :aria-current="preview?.summary.recordId === row.recordId ? 'true' : undefined"
+            @click="selectRecord(row)">
             {{ row.archivedAt?.slice(0,10) }} 就诊 {{ row.encounterId }} · {{ row.status === 'DRAFT' ? '草稿' : '已归档' }} ↗
           </button>
         </section>
@@ -546,7 +606,8 @@ onMounted(() => run(load))
           <RevisionCompare v-if="versions" :versions="versions" />
         </section>
         <section v-if="preview">
-          <button class="close" :disabled="busy" @click="preview = undefined">关闭预览</button>
+          <button class="close" :disabled="busy" @click="selectRecord()">关闭预览</button>
+          <small v-if="patientReady">就诊 {{ preview.summary.encounterId }} · 已归档</small>
           <h2>病历 #{{ preview.summary.recordId }} · 第 {{ preview.summary.version }} 版</h2>
           <p>主诉　{{ preview.clinicalInfo.chiefComplaint }}</p>
           <p>现病史　{{ preview.clinicalInfo.presentIllness }}</p>
