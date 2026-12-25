@@ -10,8 +10,6 @@ import com.neuedu.cloudhospital.shared.enums.Role;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.HexFormat;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
@@ -89,9 +87,6 @@ public class RegistrationService {
         }
         var schedule = store.schedule(scheduleId)
                 .orElseThrow(() -> new Failure(404, 10004, "排班不存在"));
-        if (schedule.visitDate().isBefore(LocalDate.now(ZoneId.of("Asia/Shanghai")))) {
-            throw new Failure(422, 10022, "不能预约已过期的排班");
-        }
         var doctor = doctors.getDoctor(schedule.doctorId());
         if (doctor == null || !doctor.doctorId().equals(schedule.doctorId())
                 || !doctor.departmentId().equals(schedule.departmentId())) {
