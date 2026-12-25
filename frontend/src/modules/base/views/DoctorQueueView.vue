@@ -56,25 +56,32 @@ function ageOf(birthDate?: string) {
 
 const queueEmpty = computed(() => !busy.value && !rows.value.length)
 
-// 快速切换就诊时丢弃过期响应：序号不匹配的旧结果一律不落地，防止摘要串位。
+// 快速切换就诊或筛选时丢弃过期响应：序号不匹配的旧结果一律不落地，防止摘要串位与列表错配。
 let selectSeq = 0
+let loadSeq = 0
 
 async function load() {
-  selectSeq++
+  const seq = ++loadSeq
+  selectSeq++ // 列表刷新时，未完成的选中与摘要请求一并失效
   busy.value = true
   error.value = notice.value = ''
   try {
-    rows.value = await queries.encounters(status.value || undefined)
+    const items = await queries.encounters(status.value || undefined)
+    if (seq !== loadSeq) return
+    rows.value = items
     selected.value = undefined
     summary.value = undefined
   } catch (e) {
+    if (seq !== loadSeq) return
     error.value = isAxiosError(e)
       ? e.response?.data?.message || '候诊列表读取失败，请检查登录状态与联调环境'
       : e instanceof Error ? e.message : '操作失败'
     if (isAxiosError(e) && e.response?.status === 404) {
       error.value += '（就诊接口可能尚未合入，待挂号/就诊模块合并后即可展示）'
     }
-  } finally { busy.value = false }
+  } finally {
+    if (seq === loadSeq) busy.value = false
+  }
 }
 
 // 患者档案仅接诊中可读（IN_PROGRESS），候诊/已完成由后端 403 拒绝，这里按需加载。
