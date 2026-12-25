@@ -994,6 +994,65 @@ export interface components {
             /** @description 就诊状态 */
             status: components["schemas"]["EncounterStatus"];
         };
+        /** @description 候诊及患者就诊历史列表项，提供必要展示信息，不包含完整患者档案 */
+        EncounterQueueItemDTO: {
+            /**
+             * @description 就诊编号
+             * @example 601
+             */
+            encounterId: string;
+            /**
+             * @description 患者编号
+             * @example 101
+             */
+            patientId: string;
+            /**
+             * @description 接诊医生编号
+             * @example 201
+             */
+            doctorId: string;
+            /**
+             * @description 科室编号
+             * @example 301
+             */
+            departmentId: string;
+            /**
+             * @description 挂号编号
+             * @example 501
+             */
+            registrationId: string;
+            /**
+             * @description 挂号时保存的患者姓名快照
+             * @example 张某
+             */
+            patientName: string;
+            /**
+             * @description 挂号时保存的病历号快照
+             * @example MR0001
+             */
+            medicalRecordNo: string;
+            /**
+             * Format: int32
+             * @description 当前排班下的候诊号序
+             * @example 1
+             */
+            queueNumber: number;
+            /**
+             * @description 科室名称
+             * @example 全科门诊
+             */
+            departmentName: string;
+            /**
+             * Format: date
+             * @description 出诊日期，用于展示；本契约暂不提供按日期筛选参数
+             * @example 2027-01-05
+             */
+            visitDate: string;
+            /** @description 出诊时段 */
+            timeSlot: components["schemas"]["VisitSlot"];
+            /** @description 就诊状态 */
+            status: components["schemas"]["EncounterStatus"];
+        };
         /** @description 导诊摘要 */
         TriageSummaryDTO: {
             /**
@@ -2353,6 +2412,12 @@ export interface operations {
                      *             "doctorId": "201",
                      *             "departmentId": "301",
                      *             "registrationId": "501",
+                     *             "patientName": "张某",
+                     *             "medicalRecordNo": "MR0001",
+                     *             "queueNumber": 1,
+                     *             "departmentName": "全科门诊",
+                     *             "visitDate": "2027-01-05",
+                     *             "timeSlot": "MORNING",
                      *             "status": "WAITING"
                      *           }
                      *         ],
@@ -2373,7 +2438,7 @@ export interface operations {
                         /** @example 操作成功 */
                         message: string;
                         data: {
-                            records: components["schemas"]["EncounterDTO"][];
+                            records: components["schemas"]["EncounterQueueItemDTO"][];
                             /**
                              * Format: int32
                              * @example 1
