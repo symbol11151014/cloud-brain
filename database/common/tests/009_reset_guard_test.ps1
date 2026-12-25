@@ -24,16 +24,25 @@ $CreatedDb = $false
 $results = New-Object System.Collections.Generic.List[object]
 
 function Sql([string]$q, [string]$database = $DB) {
-    & $Mysql --protocol=tcp --host=127.0.0.1 --port=$Port --user=root --default-character-set=utf8mb4 `
+    $out = & $Mysql --protocol=tcp --host=127.0.0.1 --port=$Port --user=root --default-character-set=utf8mb4 `
         --database=$database --batch --raw --skip-column-names --execute="$q" 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "MySQL 命令失败（exit=$LASTEXITCODE）：$($out -join ' ') | SQL=$q"
+    }
+    $out
 }
 function Check([string]$name, [bool]$ok, [string]$detail) {
     $results.Add([pscustomobject]@{ 结论 = if ($ok) { "PASS" } else { "FAIL" }; 用例 = $name; 实际 = $detail })
 }
 function Drop-OwnDb {
     if ($script:CreatedDb) {
-        Sql "DROP DATABASE IF EXISTS $($script:DB);" "mysql" | Out-Null
-        $script:CreatedDb = $false
+        try {
+            Sql "DROP DATABASE IF EXISTS $($script:DB);" "mysql" | Out-Null
+            $script:CreatedDb = $false
+        }
+        catch {
+            Write-Warning "清理临时库失败，请手工确认 $($script:DB)：$($_.Exception.Message)"
+        }
     }
 }
 
@@ -50,6 +59,9 @@ try {
 
     # 1. 临时库 + 001-009（此时没有 triage_registration，验证新库兼容性）
     Sql "CREATE DATABASE $DB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;" "mysql" | Out-Null
+    # 只有确认库真的建出来了才标记 CreatedDb，避免 finally 去 DROP 一个不存在的库、或漏清理
+    $made = [int](Sql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$DB';" "mysql")
+    if ($made -ne 1) { throw "临时库 $DB 创建失败（information_schema 里查不到）" }
     $CreatedDb = $true
     Get-ChildItem (Join-Path $RepoRoot "database\common") -Filter "0*.sql" | Sort-Object Name | ForEach-Object {
         Sql "SOURCE $($_.FullName.Replace('\','/'))" | Out-Null
