@@ -409,19 +409,18 @@ async function confirmBooking() {
   if (!bookingKey) bookingKey = crypto.randomUUID()
 
   try {
-    // TODO：契约更新后 BookingRequest.sessionId 将改为可选，届时移除此显式类型转换。
-    const payload = (
-      sessionId.value
-        ? {
-            sessionId: sessionId.value,
-            scheduleId: chosen.value.schedule.scheduleId,
-            confirmed: true as const,
-          }
-        : {
-            scheduleId: chosen.value.schedule.scheduleId,
-            confirmed: true as const,
-          }
-    ) as BookingRequest
+    // 直接挂号省略 sessionId（契约要求），导诊后挂号携带；契约中 sessionId 已是可选字段，
+    // 类型标注即可让两个分支通过结构检查，无需 as 强转（强转会掩盖漏写必填字段的错误）。
+    const payload: BookingRequest = sessionId.value
+      ? {
+          sessionId: sessionId.value,
+          scheduleId: chosen.value.schedule.scheduleId,
+          confirmed: true,
+        }
+      : {
+          scheduleId: chosen.value.schedule.scheduleId,
+          confirmed: true,
+        }
 
     result.value = await registerPatient(payload, bookingKey)
     step.value = 3

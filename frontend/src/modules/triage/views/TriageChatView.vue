@@ -8,6 +8,7 @@
       </div>
       <div class="header-actions">
         <el-button :disabled="sending" @click="newSession">新建会话</el-button>
+        <el-button type="danger" plain :disabled="sending" @click="logout">退出登录</el-button>
       </div>
     </header>
 
@@ -189,6 +190,8 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
+// 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
+import { useAuthStore } from '../../base/stores/auth'
 import type { ChatBubble, TriageSummaryDTO } from '../types/triage'
 
 const QUICK_QUESTIONS = [
@@ -200,11 +203,28 @@ const QUICK_QUESTIONS = [
   '孩子发烧38度5，还拉肚子',
   '最近心慌手抖，吃得多还瘦',
 ]
-// TODO(联调后): 会话缓存需按患者身份区分（如 triage.sessionId.<patientId>），避免切换账号时恢复其他患者的会话；正式登录(CurrentUserDTO)上线后处理
-const SESSION_KEY = 'triage.sessionId'
+// 当前患者编号：未登录或非患者身份返回空串，由全局认证守卫兜底，页面不自持身份判断
+function currentPatientId(): string {
+  return auth.user?.role === 'PATIENT' ? auth.user?.patientId || '' : ''
+}
+
+// 会话缓存按患者编号隔离：key 含 patientId，切换账号不会恢复其他患者的会话。
+// 无患者身份时返回空串：停止一切会话缓存读写，避免多账号共用同一个 guest 缓存造成串号。
+// 注意：登出时必须先取 key 再清登录态，否则 patientId 已清空、会删错 key。
+function sessionKey(): string {
+  const patientId = currentPatientId()
+  return patientId ? `triage.sessionId.${patientId}` : ''
+}
+
+/** 清除当前患者的会话缓存；无患者身份时不动任何缓存 */
+function clearSessionCache() {
+  const cacheKey = sessionKey()
+  if (cacheKey) localStorage.removeItem(cacheKey)
+}
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
 
 const router = useRouter()
+const auth = useAuthStore()
 const sessionId = ref('')
 const draft = ref('')
 const bubbles = ref<ChatBubble[]>([])
@@ -259,9 +279,16 @@ function scrollBottom() {
 
 async function ensureSession(): Promise<string> {
   if (sessionId.value) return sessionId.value
+  // 请求前记录患者身份：响应返回后校验，期间退出登录/切换账号则丢弃结果，
+  // 防止旧请求返回覆盖新账号的会话缓存（组长 PR #15 审查意见 1）
+  const requesterId = currentPatientId()
   const session = await createSession()
+  if (currentPatientId() !== requesterId) {
+    throw new Error('登录状态已变化，请重新操作')
+  }
   sessionId.value = session.sessionId
-  localStorage.setItem(SESSION_KEY, session.sessionId)
+  const cacheKey = sessionKey()
+  if (cacheKey) localStorage.setItem(cacheKey, session.sessionId)
   return session.sessionId
 }
 
@@ -271,7 +298,7 @@ async function newSession() {
   failedText = null
   errorMsg.value = ''
   sessionId.value = ''
-  localStorage.removeItem(SESSION_KEY)
+  clearSessionCache()
   try {
     await ensureSession()
     pushBubble({ sender: 'ASSISTANT', content: '您好，我来陪您梳理情况。请先说说目前最主要的不适，以及大约从什么时候开始。' })
@@ -280,14 +307,44 @@ async function newSession() {
   }
 }
 
+/** 退出登录：清空登录态并重置当前会话缓存，避免其他账号恢复到本会话 */
+async function logout() {
+  try {
+    await ElMessageBox.confirm('退出后将结束本次导诊，重新登录后可再次使用。', '退出登录', {
+      confirmButtonText: '退出',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return // 用户取消
+  }
+  // 先按当前患者取会话缓存 key，再清登录态（登出后 patientId 已空，取不到正确 key）
+  const sessionCacheKey = sessionKey()
+  auth.logout()
+  bubbles.value = []
+  summary.value = null
+  failedText = null
+  errorMsg.value = ''
+  sessionId.value = ''
+  if (sessionCacheKey) localStorage.removeItem(sessionCacheKey)
+  await router.replace('/login')
+}
+
 onMounted(async () => {
-  const saved = localStorage.getItem(SESSION_KEY)
+  const cacheKey = sessionKey()
+  // 未登录/非患者身份：不读缓存，会话恢复交由全局认证逻辑处理（组长 PR #15 审查意见 2）
+  if (!cacheKey) return
+
+  const requesterId = currentPatientId()
+  const saved = localStorage.getItem(cacheKey)
   if (!saved) return
 
   loadingHistory.value = true
   try {
     sessionId.value = saved
     const page = await listMessages(saved)
+    // 恢复历史期间退出登录/切换账号：丢弃旧响应，不渲染也不清缓存，避免影响新账号
+    if (currentPatientId() !== requesterId) return
     for (const message of page.records) {
       pushBubble({ sender: message.sender, content: message.content })
     }
@@ -295,7 +352,8 @@ onMounted(async () => {
       pushBubble({ sender: 'ASSISTANT', content: '已恢复上次会话。请继续补充症状，我会根据您的回答调整追问。' })
     }
   } catch {
-    localStorage.removeItem(SESSION_KEY)
+    if (currentPatientId() !== requesterId) return
+    clearSessionCache()
     sessionId.value = ''
     errorMsg.value = '无法恢复上次会话，请新建会话后继续。'
   } finally {
@@ -368,19 +426,28 @@ async function typeOut(fullText: string) {
 
 async function makeReport() {
   if (!sessionId.value) return
+  // 请求前记录患者与会话：响应返回后校验，期间新建会话/退出登录/切换账号则丢弃旧结果，
+  // 异常分支也不得清除新会话的缓存（组长 PR #15 审查补充意见）
+  const requesterId = currentPatientId()
+  const requestSessionId = sessionId.value
   reportLoading.value = true
   errorMsg.value = ''
   try {
-    summary.value = await getSummary(sessionId.value)
+    const result = await getSummary(requestSessionId)
+    if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
+    summary.value = result
   } catch (error) {
+    // 患者或会话已变化：旧请求的任何结果（含错误提示）都不得影响当前会话
+    if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
     const status = httpStatus(error)
     if (status === 422) {
       // 联调后端约定：症状信息不足时摘要接口返回 422，提示继续对话而非报错。
       errorMsg.value = 'AI 还在收集你的症状信息，请再聊几轮（描述症状、持续时间、伴随情况）后再生成报告。'
     } else if (status === 404) {
       errorMsg.value = '会话不存在或已过期（联调后端重启会清空数据），请点击「新建会话」重新开始。'
+      // 走到这里说明患者与会话均未变化，清的是同一个会话的缓存，安全
       sessionId.value = ''
-      localStorage.removeItem(SESSION_KEY)
+      clearSessionCache()
     } else {
       errorMsg.value = error instanceof Error ? error.message : '生成报告失败'
     }
