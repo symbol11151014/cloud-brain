@@ -16,44 +16,82 @@ MySQL 8.4 LTS，库名 `cloud_hospital`，InnoDB / utf8mb4 / `utf8mb4_0900_ai_ci
 | 5 | `005_create_base_patient.sql` | 患者档案 | `GET /patients/{id}` |
 | 6 | `006_create_base_doctor.sql` | 医生 | `GET /doctors`、`GET /doctors/{id}` |
 | 7 | `007_create_base_schedule.sql` | 排班与号源 | `GET /schedules` |
-| 8 | `008_seed_base_demo.sql` | 虚构演示数据（**可重复执行**） | 三组联调 |
-| 9 | `900_verify_common.sql` | 只读自检，12 项全 PASS 才算初始化完成 | 验收 |
+| 8 | `008_seed_base_demo.sql` | 第一轮基础演示数据：2 科室 / 3 医生 / 4 条排班（**可重复执行**） | 三组联调 |
+| 9 | `009_seed_base_more_demo.sql` | 第二轮扩充演示数据：再补 13 科室 / 27 医生 / 57 条排班（累计 15 科室 / 30 医生 / 61 排班 / 33 账号，**可重复执行**） | 三组联调 |
+| 10 | `900_verify_common.sql` | 只读自检，19 项全 PASS 才算初始化完成 | 验收 |
 
-编号约定：`001–008` 为建表与种子，`900` 起为只读工具脚本；`rollback/` 不参与顺序执行。
-后续新增脚本从 `009` 起递增（与组长约定一致），`triage` 的 001–003、004+ 归其他组，不在本目录。
+编号约定：`001–009` 为建表与种子，`900` 起为只读工具脚本；`rollback/` 不参与顺序执行。
+后续新增脚本从 `010` 起递增（与组长约定一致），`triage` 的 001–003、004+ 归其他组，不在本目录。
 
 示例：
 
 ```bash
 mysql -h 127.0.0.1 -u root -p -e "CREATE DATABASE IF NOT EXISTS cloud_hospital DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
 mysql -h 127.0.0.1 -u root -p cloud_hospital < database/common/001_create_sys_user.sql
-# ... 依次执行到 008
+# ... 依次执行到 009
 mysql -h 127.0.0.1 -u root -p --table cloud_hospital < database/common/900_verify_common.sql
 ```
 
 ### 重复执行与复位
 
-- `008` 用 `INSERT ... ON DUPLICATE KEY UPDATE`（MySQL 8.0.19+）写成幂等脚本：编号固定，
-  重跑不会因主键冲突失败，也不会打断其它组引用 `101 / 201 / 401` 等编号的外键。
-- 重跑会把演示排班日期刷成“相对今天 +1 / +2 天”，并把剩余号源复位成
-  6 / 0（满号）/ 1（最后一号）/ 8。**联调中已验证过号源扣减的库，重跑会清掉这些痕迹**，
+- `008` / `009` 都用 `INSERT ... ON DUPLICATE KEY UPDATE`（MySQL 8.0.19+）写成幂等脚本：编号固定，
+  重跑不会因主键冲突失败，也不会打断其它组引用 `101 / 201 / 301 / 401` 等编号的外键。
+- 重跑会把演示排班日期刷成“相对今天 +1 … +7 天”，并把剩余号源复位成预设形态
+  （4 条满号 0、4 条最后一号 1、其余正常余号）。**联调中已验证过号源扣减的库，重跑会清掉这些痕迹**，
   要保留验证结果时不要重跑。
+- 排班用相对日期，跨天重跑会先整体 `-30 天` 挪开再写回，避免 `(doctor_id, visit_date, time_slot)`
+  唯一键在日期平移时撞车。这一步只碰演示编号段 `401-599`（`008` 与 `009` 各自处理自己写入的编号段）。
 - 建表脚本刻意保持严格 DDL（不加 `IF NOT EXISTS`）：结构漂移要立刻报错，而不是被静默跳过。
 
 ## 演示数据
+
+规模：**15 个科室（301-315）、30 名医生（201-230）、61 条排班（401-461，覆盖今天到未来 7 天）、33 个演示账号**。
+完整清单（含每名医生的科室、职称、擅长方向与全部排班）见
+[数据库初始化与测试账号](../../docs/database/09-数据库初始化与测试账号.md)。
 
 | 账号 | 口令 | 角色 | 关联编号 |
 |---|---|---|---|
 | `demo_patient` | `demo-only` | PATIENT | patientId 101（演示患者，MR0001） |
 | `sample_patient` | `demo-only` | PATIENT | patientId 102（样例患者，MR0002） |
 | `other_patient` | `demo-only` | PATIENT | patientId 103（越权测试患者，MR0003） |
-| `demo_doctor` | `demo-only` | DOCTOR | doctorId 201（全科门诊 301） |
-| `sample_doctor` | `demo-only` | DOCTOR | doctorId 202（全科门诊 301） |
-| `cardio_doctor` | `demo-only` | DOCTOR | doctorId 203（心血管内科 302） |
+| `demo_doctor` | `demo-only` | DOCTOR | doctorId 201（全科门诊 301，主治医师） |
+| `sample_doctor` | `demo-only` | DOCTOR | doctorId 202（全科门诊 301，副主任医师） |
+| `cardio_doctor` | `demo-only` | DOCTOR | doctorId 203（心血管内科 302，主治医师） |
 
-排班：401（201 / 301 / 明天上午 / 余 6）、402（201 / 301 / 明天下午 / 余 0，满号）、
-403（202 / 301 / 后天上午 / 余 1，最后一号）、404（203 / 302 / 后天上午 / 余 8）。
-日期用 `CURDATE()` 相对计算，任何一天执行都落在未来。
+其余 27 个医生账号按「科室英文名 + `_doctor` + 序号」命名，编号连续（`009` 新增）：
+
+| 账号 | 医生 | 科室 | 账号 | 医生 | 科室 |
+|---|---|---|---|---|---|
+| `cardio_doctor2` | 204 李文涛 | 302 心血管内科 | `ortho_doctor2` | 216 吴倩 | 308 骨科 |
+| `resp_doctor1` | 205 赵敏 | 303 呼吸内科 | `ped_doctor1` | 217 邓雪 | 309 儿科 |
+| `resp_doctor2` | 206 周立新 | 303 呼吸内科 | `ped_doctor2` | 218 曹阳 | 309 儿科 |
+| `gastro_doctor1` | 207 陈晓峰 | 304 消化内科 | `derm_doctor1` | 219 冯佳 | 310 皮肤科 |
+| `gastro_doctor2` | 208 刘颖 | 304 消化内科 | `derm_doctor2` | 220 蒋楠 | 310 皮肤科 |
+| `neuro_doctor1` | 209 孙浩 | 305 神经内科 | `ent_doctor1` | 221 韩雪松 | 311 耳鼻喉科 |
+| `neuro_doctor2` | 210 何静 | 305 神经内科 | `ent_doctor2` | 222 秦岚 | 311 耳鼻喉科 |
+| `endo_doctor1` | 211 郑凯 | 306 内分泌科 | `oph_doctor1` | 223 顾明 | 312 眼科 |
+| `endo_doctor2` | 212 林芳 | 306 内分泌科 | `oph_doctor2` | 224 卢静 | 312 眼科 |
+| `surg_doctor1` | 213 高鹏 | 307 普外科 | `dent_doctor1` | 225 沈立 | 313 口腔科 |
+| `surg_doctor2` | 214 徐磊 | 307 普外科 | `dent_doctor2` | 226 白露 | 313 口腔科 |
+| `ortho_doctor1` | 215 马超 | 308 骨科 | `tcm_doctor1` | 227 岳彤 | 314 中医科 |
+| | | | `tcm_doctor2` | 228 温海 | 314 中医科 |
+| | | | `rehab_doctor1` | 229 唐宁 | 315 康复医学科 |
+| | | | `rehab_doctor2` | 230 费阳 | 315 康复医学科 |
+
+排班编号与账号规则：医生 `20x` 对应账号 `13xx`（201→1301 … 230→1330），每个科室 2 名医生、每名医生
+1 个上午班 + 1 个下午班，分布在今天到未来 7 天。三种号源形态固定保留：
+
+| 形态 | 排班编号 |
+|---|---|
+| 满号（`remaining_quota = 0`） | 402（201 全科）、416（208 消化内科）、434（217 儿科）、452（226 口腔科） |
+| 只剩最后一个号（`remaining_quota = 1`） | 403（202 全科，quota 3）、420（210 神经内科，quota 4）、439（219 皮肤科，quota 1）、457（228 中医科，quota 3） |
+| 正常有余号 | 其余 53 条 |
+
+`401-404` 为第一轮就在使用的固定编号，含义保持不变；其它组引用这些编号的外键不会断。
+`009` 另外补了 3 条“今天”的对照班次 `405-407`（301 上午、301 下午、303 上午），用于演示「同一时段过了截止点就被隐藏」。
+
+号源能不能约由后端 `ScheduleTimeRule` 统一判断，不是看数据本身：上午场 11:30、下午场 16:30、晚间场 20:30 截止；
+过期排班不出现在 `GET /schedules` 结果里，`ScheduleQuotaService.reserve` 会抛 422/10022。
 
 ## 回滚
 
