@@ -95,6 +95,38 @@ class InterviewIntegrationTest {
     }
 
     @Test
+    void urgentMessageOverridesLookupAndConfirmation() throws Exception {
+        String session = create();
+        for (String input : List.of("胸痛，呼 吸困难，帮我挂号", "鼻塞两天", "没有", "没有呼吸困难，但大出血，确认挂号")) {
+            var response = mvc.perform(post(session + "/messages").contentType("application/json")
+                    .content(json.writeValueAsBytes(java.util.Map.of("content", input))))
+                    .andExpect(status().isOk());
+            if (input.contains("挂号")) {
+                response.andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("120")));
+            }
+        }
+        mvc.perform(get(session + "/summary")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.symptoms[0]").value("鼻塞"));
+    }
+
+    @Test
+    void helpTakesPriorityBeforeAndAfterSummary() throws Exception {
+        String session = create();
+        String messages = session + "/messages";
+        for (String input : List.of("帮我挂号，转人工", "鼻塞两天", "没有", "紧急，确认挂号")) {
+            var response = mvc.perform(post(messages).contentType("application/json")
+                    .content(json.writeValueAsBytes(java.util.Map.of("content", input))))
+                    .andExpect(status().isOk());
+            if (input.contains("挂号")) {
+                response.andExpect(jsonPath("$.data.content").value(
+                        org.hamcrest.Matchers.containsString("无法代为呼叫")));
+            }
+        }
+        mvc.perform(get(session + "/summary")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.symptoms[0]").value("鼻塞"));
+    }
+
+    @Test
     void lookupDoesNotBecomeASymptomOrOverwriteSummary() throws Exception {
         String session = create();
         String messages = session + "/messages";
