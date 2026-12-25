@@ -29,10 +29,20 @@ public class InterviewService {
     }
 
     private final InterviewStore store;
-    private final OfflineTriageInterview offline = new OfflineTriageInterview();
+    private final org.springframework.transaction.support.TransactionTemplate writes;
+    private final DeepSeekInterview interview;
+    private final java.util.Optional<ScheduleAssistant> schedules;
+    private final BookingDialog booking = new BookingDialog();
+    private final org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations;
 
-    public InterviewService(InterviewStore store) {
+    public InterviewService(InterviewStore store, org.springframework.transaction.PlatformTransactionManager tx,
+            java.util.Optional<DeepSeekInterview> model, java.util.Optional<ScheduleAssistant> schedules,
+            org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations) {
+        this.registrations = registrations;
         this.store = store;
+        this.writes = new org.springframework.transaction.support.TransactionTemplate(tx);
+        this.interview = model.orElse(null);
+        this.schedules = schedules;
     }
 
     private long patient() {
@@ -57,32 +67,91 @@ public class InterviewService {
         }
     }
 
+    /** 挂号服务用受信患者身份核验导诊会话归属，不能把无效会话降级成直接挂号。 */
+    public void verifyOwnership(long sessionId, long patientId) {
+        if (sessionId <= 0 || patientId <= 0) {
+            throw new Failure(400, 10001, "会话编号或患者编号无效");
+        }
+        long owner = store.owner(sessionId, false)
+                .orElseThrow(() -> new Failure(404, 10004, "导诊会话不存在"));
+        if (owner != patientId) {
+            throw new Failure(403, 20003, "无权使用该导诊会话挂号");
+        }
+    }
+
     @Transactional
     public Session create() {
         long patient = patient();
         return new Session(store.create(patient), patient);
     }
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public Message send(long id, String content) {
-        // 同一会话串行处理，追问和摘要必须基于已提交的上一轮。
-        authorize(id, true);
-        if (store.summary(id).isPresent()) {
+        authorize(id, false);
+        boolean lookup = ScheduleAssistant.isLookup(content);
+        boolean complete = store.summary(id).isPresent();
+        if (complete && !lookup) {
             throw new Failure(409, 10009, "本次摘要已生成，请新建会话");
         }
-        store.append(id, "PATIENT", content.strip());
-        var turn = offline.next(store.patientHistory(id));
-        long reply = store.append(id, "ASSISTANT", turn.reply());
-        turn.summary().ifPresent(value -> store.finish(id, value));
-        return store.message(reply);
+        var previous = store.patientHistory(id);
+        String text = content.strip();
+        if (BookingDialog.command(text) && schedules.isPresent()) {
+            return writes.execute(status -> {
+                authorize(id, true);
+                if (!store.patientHistory(id).equals(previous) || store.summary(id).isPresent() != complete) {
+                    throw new Failure(409, 10009, "会话已更新，请刷新记录");
+                }
+                long last = store.latestPatientMessage(id);
+                long current = store.append(id, "PATIENT", text);
+                String response = booking.respond(id, last, text, complete, current, registrations, schedules.get());
+                return store.message(store.append(id, "ASSISTANT", response));
+            });
+        }
+        var options = new java.util.ArrayList<BookingDialog.Option>();
+        OfflineTriageInterview.Turn turn;
+        if (lookup) {
+            var reply = schedules.map(tool -> tool.answer(text, options::addAll))
+                    .orElse("当前环境未接入排班，请在挂号页查询。");
+            turn = new OfflineTriageInterview.Turn(reply, java.util.Optional.empty());
+        } else {
+            var messages = new java.util.ArrayList<>(previous.stream()
+                    .filter(message -> !ScheduleAssistant.isLookup(message)).toList());
+            messages.add(content.strip());
+            turn = interview == null ? new OfflineTriageInterview().next(messages) : interview.next(messages);
+        }
+        // 模型调用不占用数据库连接；写入前重新确认对话没有被其他请求推进。
+        return writes.execute(status -> {
+            authorize(id, true);
+            if (store.summary(id).isPresent() != complete || !store.patientHistory(id).equals(previous)) {
+                throw new Failure(409, 10009, "会话已更新，请刷新记录");
+            }
+            long question = store.append(id, "PATIENT", text);
+            if (!options.isEmpty()) {
+                booking.remember(question, new BookingDialog.Pending(java.util.List.copyOf(options), null,
+                        java.time.Instant.now().plusSeconds(300)));
+            }
+            long reply = store.append(id, "ASSISTANT", turn.reply());
+            turn.summary().ifPresent(value -> store.finish(id, value));
+            return store.message(reply);
+        });
     }
 
     public PageResult<Message> history(long id, int page, int size) {
         authorize(id, false);
+        validatePage(page, size);
+        return store.page(id, page, size);
+    }
+
+    public PageResult<InterviewStore.SessionHistoryItem> sessions(int page, int size) {
+        long owner = patient();
+        validatePage(page, size);
+        return store.sessions(owner, page, size);
+    }
+
+    private static void validatePage(int page, int size) {
         if (page < 1 || size < 1 || size > 100) {
             throw new Failure(400, 10001, "分页参数无效");
         }
-        return store.page(id, page, size);
     }
 
     public TriageSummaryDTO summary(long id) {

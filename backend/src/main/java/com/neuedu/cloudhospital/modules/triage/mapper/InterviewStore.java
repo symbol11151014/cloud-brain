@@ -16,6 +16,7 @@ import org.springframework.stereotype.Repository;
 @Profile({"mysql", "prod"})
 public class InterviewStore {
     public record Message(Long messageId, Long sessionId, String sender, String content, OffsetDateTime createdAt) {}
+    public record SessionHistoryItem(Long sessionId, OffsetDateTime createdAt, String status, String chiefComplaint) {}
     private static final ZoneOffset SHANGHAI = ZoneOffset.ofHours(8);
     private static final RowMapper<Message> MESSAGE = (rs, i) -> new Message(
             rs.getLong("id"), rs.getLong("session_id"), rs.getString("sender"),
@@ -60,9 +61,27 @@ public class InterviewStore {
         return db.queryForObject("SELECT * FROM triage_message WHERE id=?", MESSAGE, id);
     }
 
+    public long latestPatientMessage(long session) {
+        return db.queryForObject("SELECT COALESCE(MAX(id),0) FROM triage_message WHERE session_id=? AND sender='PATIENT'",
+                Long.class, session);
+    }
+
     public List<String> patientHistory(long session) {
         return db.queryForList("SELECT content FROM triage_message WHERE session_id=? " +
                 "AND sender='PATIENT' ORDER BY created_at,id", String.class, session);
+    }
+
+    public PageResult<SessionHistoryItem> sessions(long patient, int page, int size) {
+        int total = db.queryForObject("SELECT COUNT(*) FROM triage_session WHERE patient_id=?", Integer.class, patient);
+        var records = db.query("""
+                SELECT s.id, s.created_at, s.status, LEFT(t.chief_complaint, 100) AS preview
+                FROM triage_session s LEFT JOIN triage_summary t ON t.session_id = s.id
+                WHERE s.patient_id = ?
+                ORDER BY s.created_at DESC, s.id DESC LIMIT ? OFFSET ?
+                """, (rs, i) -> new SessionHistoryItem(rs.getLong("id"),
+                rs.getObject("created_at", LocalDateTime.class).atOffset(SHANGHAI),
+                rs.getString("status"), rs.getString("preview")), patient, size, (page - 1L) * size);
+        return new PageResult<>(records, total, page, size);
     }
 
     public PageResult<Message> page(long session, int page, int size) {

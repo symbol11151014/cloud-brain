@@ -994,7 +994,7 @@
                         "records": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/EncounterDTO"
+                            "$ref": "#/components/schemas/EncounterQueueItemDTO"
                           }
                         },
                         "total": {
@@ -1049,6 +1049,12 @@
                         "doctorId": "201",
                         "departmentId": "301",
                         "registrationId": "501",
+                        "patientName": "张某",
+                        "medicalRecordNo": "MR0001",
+                        "queueNumber": 1,
+                        "departmentName": "全科门诊",
+                        "visitDate": "2027-01-05",
+                        "timeSlot": "MORNING",
                         "status": "WAITING"
                       }
                     ],
@@ -1414,6 +1420,156 @@
       }
     },
     "/triage/sessions": {
+      "get": {
+        "tags": [
+          "AI导诊"
+        ],
+        "operationId": "listSessions",
+        "summary": "历史导诊",
+        "description": "患者｜仅本人会话，按创建时间、会话编号倒序。未生成摘要时省略 chiefComplaint。",
+        "x-role": "患者",
+        "parameters": [
+          {
+            "name": "pageNum",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "example": 1,
+              "default": 1
+            },
+            "description": "页码"
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "example": 20,
+              "maximum": 100,
+              "default": 20
+            },
+            "description": "分页大小"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "format": "int32",
+                      "minimum": 0,
+                      "example": 0,
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "minLength": 1,
+                      "example": "操作成功"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "records": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SessionHistoryItem"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "int32",
+                          "minimum": 0,
+                          "example": 1
+                        },
+                        "pageNum": {
+                          "type": "integer",
+                          "format": "int32",
+                          "minimum": 0,
+                          "example": 1
+                        },
+                        "pageSize": {
+                          "type": "integer",
+                          "format": "int32",
+                          "minimum": 0,
+                          "example": 20
+                        }
+                      },
+                      "required": [
+                        "records",
+                        "total",
+                        "pageNum",
+                        "pageSize"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "traceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "example": "test-trace-001"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data",
+                    "traceId"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "code": 0,
+                  "message": "操作成功",
+                  "data": {
+                    "records": [
+                      {
+                        "sessionId": "701",
+                        "createdAt": "2027-01-05T08:30:00+08:00",
+                        "status": "SUMMARIZED",
+                        "chiefComplaint": "咳嗽"
+                      }
+                    ],
+                    "total": 1,
+                    "pageNum": 1,
+                    "pageSize": 20
+                  },
+                  "traceId": "test-trace-001"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      },
       "post": {
         "tags": [
           "AI导诊"
@@ -5818,6 +5974,109 @@
         ],
         "additionalProperties": false
       },
+      "EncounterQueueItemDTO": {
+        "description": "候诊及患者就诊历史列表项，提供必要展示信息，不包含完整患者档案",
+        "type": "object",
+        "properties": {
+          "encounterId": {
+            "description": "就诊编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "601",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "patientId": {
+            "description": "患者编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "101",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "doctorId": {
+            "description": "接诊医生编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "201",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "departmentId": {
+            "description": "科室编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "301",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "registrationId": {
+            "description": "挂号编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "501",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "patientName": {
+            "description": "挂号时保存的患者姓名快照",
+            "type": "string",
+            "minLength": 1,
+            "example": "张某"
+          },
+          "medicalRecordNo": {
+            "description": "挂号时保存的病历号快照",
+            "type": "string",
+            "minLength": 1,
+            "example": "MR0001"
+          },
+          "queueNumber": {
+            "description": "当前排班下的候诊号序",
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "example": 1
+          },
+          "departmentName": {
+            "description": "科室名称",
+            "type": "string",
+            "minLength": 1,
+            "example": "全科门诊"
+          },
+          "visitDate": {
+            "description": "出诊日期，用于展示；本契约暂不提供按日期筛选参数",
+            "type": "string",
+            "format": "date",
+            "example": "2027-01-05"
+          },
+          "timeSlot": {
+            "description": "出诊时段",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VisitSlot"
+              }
+            ]
+          },
+          "status": {
+            "description": "就诊状态",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EncounterStatus"
+              }
+            ]
+          }
+        },
+        "required": [
+          "encounterId",
+          "patientId",
+          "doctorId",
+          "departmentId",
+          "registrationId",
+          "patientName",
+          "medicalRecordNo",
+          "queueNumber",
+          "departmentName",
+          "visitDate",
+          "timeSlot",
+          "status"
+        ],
+        "additionalProperties": false
+      },
       "TriageSummaryDTO": {
         "description": "导诊摘要",
         "type": "object",
@@ -6387,6 +6646,47 @@
           "accessToken",
           "expiresIn",
           "user"
+        ],
+        "additionalProperties": false
+      },
+      "SessionHistoryItem": {
+        "description": "历史导诊会话",
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "description": "会话编号",
+            "type": "string",
+            "minLength": 1,
+            "example": "701",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "createdAt": {
+            "description": "会话创建时间",
+            "type": "string",
+            "minLength": 1,
+            "example": "2027-01-05T08:30:00+08:00",
+            "format": "date-time"
+          },
+          "status": {
+            "description": "会话状态",
+            "type": "string",
+            "enum": [
+              "COLLECTING",
+              "SUMMARIZED"
+            ],
+            "example": "SUMMARIZED"
+          },
+          "chiefComplaint": {
+            "description": "摘要主诉预览",
+            "type": "string",
+            "maxLength": 100,
+            "example": "咳嗽"
+          }
+        },
+        "required": [
+          "sessionId",
+          "createdAt",
+          "status"
         ],
         "additionalProperties": false
       },

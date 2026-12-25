@@ -227,7 +227,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 历史导诊
+         * @description 患者｜仅本人会话，按创建时间、会话编号倒序。未生成摘要时省略 chiefComplaint。
+         */
+        get: operations["listSessions"];
         put?: never;
         /**
          * 创建问诊会话
@@ -994,6 +998,65 @@ export interface components {
             /** @description 就诊状态 */
             status: components["schemas"]["EncounterStatus"];
         };
+        /** @description 候诊及患者就诊历史列表项，提供必要展示信息，不包含完整患者档案 */
+        EncounterQueueItemDTO: {
+            /**
+             * @description 就诊编号
+             * @example 601
+             */
+            encounterId: string;
+            /**
+             * @description 患者编号
+             * @example 101
+             */
+            patientId: string;
+            /**
+             * @description 接诊医生编号
+             * @example 201
+             */
+            doctorId: string;
+            /**
+             * @description 科室编号
+             * @example 301
+             */
+            departmentId: string;
+            /**
+             * @description 挂号编号
+             * @example 501
+             */
+            registrationId: string;
+            /**
+             * @description 挂号时保存的患者姓名快照
+             * @example 张某
+             */
+            patientName: string;
+            /**
+             * @description 挂号时保存的病历号快照
+             * @example MR0001
+             */
+            medicalRecordNo: string;
+            /**
+             * Format: int32
+             * @description 当前排班下的候诊号序
+             * @example 1
+             */
+            queueNumber: number;
+            /**
+             * @description 科室名称
+             * @example 全科门诊
+             */
+            departmentName: string;
+            /**
+             * Format: date
+             * @description 出诊日期，用于展示；本契约暂不提供按日期筛选参数
+             * @example 2027-01-05
+             */
+            visitDate: string;
+            /** @description 出诊时段 */
+            timeSlot: components["schemas"]["VisitSlot"];
+            /** @description 就诊状态 */
+            status: components["schemas"]["EncounterStatus"];
+        };
         /** @description 导诊摘要 */
         TriageSummaryDTO: {
             /**
@@ -1305,6 +1368,31 @@ export interface components {
             expiresIn: number;
             /** @description 用户 */
             user: components["schemas"]["CurrentUserDTO"];
+        };
+        /** @description 历史导诊会话 */
+        SessionHistoryItem: {
+            /**
+             * @description 会话编号
+             * @example 701
+             */
+            sessionId: string;
+            /**
+             * Format: date-time
+             * @description 会话创建时间
+             * @example 2027-01-05T08:30:00+08:00
+             */
+            createdAt: string;
+            /**
+             * @description 会话状态
+             * @example SUMMARIZED
+             * @enum {string}
+             */
+            status: "COLLECTING" | "SUMMARIZED";
+            /**
+             * @description 摘要主诉预览
+             * @example 咳嗽
+             */
+            chiefComplaint?: string;
         };
         /** @description 问诊会话 */
         SessionResult: {
@@ -2353,6 +2441,12 @@ export interface operations {
                      *             "doctorId": "201",
                      *             "departmentId": "301",
                      *             "registrationId": "501",
+                     *             "patientName": "张某",
+                     *             "medicalRecordNo": "MR0001",
+                     *             "queueNumber": 1,
+                     *             "departmentName": "全科门诊",
+                     *             "visitDate": "2027-01-05",
+                     *             "timeSlot": "MORNING",
                      *             "status": "WAITING"
                      *           }
                      *         ],
@@ -2373,7 +2467,7 @@ export interface operations {
                         /** @example 操作成功 */
                         message: string;
                         data: {
-                            records: components["schemas"]["EncounterDTO"][];
+                            records: components["schemas"]["EncounterQueueItemDTO"][];
                             /**
                              * Format: int32
                              * @example 1
@@ -2579,6 +2673,86 @@ export interface operations {
             422: components["responses"]["Error422"];
             502: components["responses"]["Error502"];
             504: components["responses"]["Error504"];
+        };
+    };
+    listSessions: {
+        parameters: {
+            query?: {
+                /** @description 页码 */
+                pageNum?: number;
+                /** @description 分页大小 */
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": 0,
+                     *       "message": "操作成功",
+                     *       "data": {
+                     *         "records": [
+                     *           {
+                     *             "sessionId": "701",
+                     *             "createdAt": "2027-01-05T08:30:00+08:00",
+                     *             "status": "SUMMARIZED",
+                     *             "chiefComplaint": "咳嗽"
+                     *           }
+                     *         ],
+                     *         "total": 1,
+                     *         "pageNum": 1,
+                     *         "pageSize": 20
+                     *       },
+                     *       "traceId": "test-trace-001"
+                     *     }
+                     */
+                    "application/json": {
+                        /**
+                         * Format: int32
+                         * @example 0
+                         * @enum {integer}
+                         */
+                        code: 0;
+                        /** @example 操作成功 */
+                        message: string;
+                        data: {
+                            records: components["schemas"]["SessionHistoryItem"][];
+                            /**
+                             * Format: int32
+                             * @example 1
+                             */
+                            total: number;
+                            /**
+                             * Format: int32
+                             * @example 1
+                             */
+                            pageNum: number;
+                            /**
+                             * Format: int32
+                             * @example 20
+                             */
+                            pageSize: number;
+                        };
+                        /** @example test-trace-001 */
+                        traceId: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            422: components["responses"]["Error422"];
         };
     };
     createSession: {

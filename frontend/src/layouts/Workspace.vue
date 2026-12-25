@@ -8,6 +8,11 @@
       <li>处方助手　·　prescription</li>
       <li>病历助手　·　record</li>
     </ol>
+    <p>第一组 · AI 导诊页面入口：</p>
+    <ul>
+      <li><RouterLink to="/triage/chat">AI 智能导诊（聊天）</RouterLink></li>
+      <li><RouterLink to="/triage/booking">智能推荐与在线挂号</RouterLink></li>
+    </ul>
   </main>
 </template>
 
@@ -17,4 +22,7 @@ small { color: #007569; font-weight: 600; }
 h1 { margin: 1rem 0; font-size: 2.4rem; }
 ol { padding-left: 1.5rem; color: #425669; }
 li { padding: .45rem; border-bottom: 1px solid #dce7ef; }
+ul { padding-left: 1.5rem; }
+ul li { border-bottom: none; }
+a { color: #007569; }
 </style>

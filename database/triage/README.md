@@ -17,3 +17,12 @@ triage_summary、triage_message、triage_session。共享库通过新版本脚�
 - 验收：刷新后使用原会话编号可恢复记录；另一患者读写该会话返回 403。
   在 backend 下运行 ./mvnw.cmd -Dtest=InterviewIntegrationTest test 可用 H2 和测试身份独立验证，
   不覆盖真实登录过滤器和 MySQL 环境的联调。
+
+## 刘佳昕：挂号与就诊
+
+空测试库在公共基础表之后，依次执行 001–004。004 创建挂号、就诊、挂号幂等和接诊操作幂等表；不需要取消挂号或恢复号源。
+挂号服务调用基础模块维护的 `ScheduleQuotaService.reserve(scheduleId)` 预留一个号源，并在同一事务中写入 BOOKED 挂号和 WAITING 就诊。挂号时保存姓名和病历号快照，并在排班内分配稳定号序，供 WAITING 队列展示；候诊查询不读取完整患者档案。挂号事务后续失败时由事务回滚恢复号源；当前不实现取消挂号，因此本流程不调用 `release`。
+直接挂号省略 `sessionId`；导诊挂号必须传当前患者本人且已生成摘要的会话。
+
+回滚仅限独立测试库：确认没有其他模块数据引用后，依次移除 `triage_registration_request`、
+`triage_encounter_request`、`base_encounter`、`triage_registration`。共享测试库使用新版本迁移，不手工删表。

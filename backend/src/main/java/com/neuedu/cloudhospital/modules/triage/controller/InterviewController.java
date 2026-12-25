@@ -3,6 +3,7 @@ package com.neuedu.cloudhospital.modules.triage.controller;
 import com.neuedu.cloudhospital.common.result.ApiResponse;
 import com.neuedu.cloudhospital.common.result.PageResult;
 import com.neuedu.cloudhospital.modules.triage.mapper.InterviewStore.Message;
+import com.neuedu.cloudhospital.modules.triage.mapper.InterviewStore.SessionHistoryItem;
 import com.neuedu.cloudhospital.modules.triage.service.InterviewService;
 import com.neuedu.cloudhospital.modules.triage.service.InterviewService.Failure;
 import com.neuedu.cloudhospital.shared.dto.TriageSummaryDTO;
@@ -31,6 +32,12 @@ public class InterviewController {
 
     private <T> ApiResponse<T> ok(T value) {
         return new ApiResponse<>(0, "操作成功", value, UUID.randomUUID().toString());
+    }
+
+    @GetMapping
+    public ApiResponse<PageResult<SessionHistoryItem>> sessions(
+            @RequestParam(defaultValue = "1") int pageNum, @RequestParam(defaultValue = "20") int pageSize) {
+        return ok(service.sessions(pageNum, pageSize));
     }
 
     @PostMapping
