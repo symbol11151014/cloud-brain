@@ -12,3 +12,11 @@ mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
   configuration:
     map-underscore-to-camel-case: true
+
+# 统一登录令牌（第一组公共基础服务）
+hospital:
+  security:
+    issuer: ${JWT_ISSUER:cloud-hospital}
+    ttl-seconds: ${JWT_TTL_SECONDS:3600}
+    # 必须 >= 32 字节，缺失或过短会启动失败；真密钥只由环境变量注入，不入库
+    secret: ${JWT_SECRET:}
