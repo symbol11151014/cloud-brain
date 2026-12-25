@@ -15,18 +15,78 @@
 --   3. 需要把演示段排班“重置到今天到 +7 天窗口、余号复位成预设形态”时，必须显式声明：
 --        SET @demo_refresh := 1;
 --        SOURCE .../009_seed_base_more_demo.sql;
---      该模式下会先删除 405-599 段的演示排班再重写 —— 只允许在演示库 / 独立联调库用，
---      若已有挂号外键引用这些排班，DELETE 会直接报错（这正是我们想要的安全行为）。
+--      该模式只会删除本脚本独占的 405-461 这 57 条演示排班再重写，
+--      不会碰 462 及以后（其它组新增 / 自动增长）的排班。
+--   4. 复位前引用保护（重要）：triage_registration.schedule_id **没有**指向 base_schedule 的外键
+--      （见 database/triage/004_registration.sql），所以不能靠外键兜底。脚本在删除前会自己统计
+--      405-461 中被挂号记录引用的排班条数：
+--        · 有引用 → 拒绝整段复位，只打印明确提示，一行都不删（其余 INSERT IGNORE 照常补缺）
+--        · 无引用 → 正常删除重写
+--      triage_registration 属于另一个模块，分三种情况：
+--        · 表不存在（只建 common 的新库）→ 允许初始化，按“无引用”处理
+--        · 表存在且有 schedule_id 列 → 按上面统计结果判断
+--        · 表存在但缺 schedule_id 列 → 视为表结构漂移，**一律拒绝复位**（fail-closed），
+--          因为这时无法判断引用关系，宁可不动数据
+--   5. 复位开关一次性：脚本一进来就把 @demo_refresh 读入 @demo_refresh_run 并立即清零，
+--      中途任何语句失败都不会留下“下次再跑又删一遍”的残留标记。
+--   6. 执行时机：复位会删排班再重写，必须**先停业务服务**（应用/前端不再发起挂号）再执行，
+--      否则并发挂号可能读到已被删除的排班，或挂号在删除与重写之间插入。
+-- 演示 ID 段约定（重要）：
+--   本脚本独占 排班 405-461；账号 1304-1330；科室 303-315；医生 204-230。
+--   462 及以后的排班 ID 留给其它组新增和 AUTO_INCREMENT，任何复位动作都不得越过 461。
 -- 号源形态（固定保留，供联调断言）：
 --   满号 remaining=0（402/416/434/452）、只剩一号 remaining=1（403/420/439/457）、
 --   其余正常有号；405-407 是“今天”的对照班次，用于验证时段截止规则。
 SET NAMES utf8mb4;
 
--- 默认 0：安全模式（只补缺）；显式 SET @demo_refresh := 1 才进入重置模式
-SET @demo_refresh := IFNULL(@demo_refresh, 0);
+-- 复位开关：先读取再清零（一次性）；默认 0 = 安全模式（只补缺）
+SET @demo_refresh_run := IFNULL(@demo_refresh, 0);
+SET @demo_refresh := 0;
 
--- 只有重置模式才清空演示段排班；安全模式下这一句不删任何行
-DELETE FROM base_schedule WHERE @demo_refresh = 1 AND id BETWEEN 405 AND 599;
+-- 复位前保护性检查 1：triage_registration 表是否已建（只建 common 的空库里没有这张表）
+SET @triage_ready := (
+    SELECT COUNT(*) FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'triage_registration');
+-- 保护性检查 2：表里是否有 schedule_id 列（防御其它组改列名）
+SET @triage_has_schedule := (
+    SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'triage_registration'
+       AND COLUMN_NAME = 'schedule_id');
+
+-- 结构漂移：表已存在但缺 schedule_id 列 → 无法判断引用关系，按失败即安全（fail-closed）处理，
+-- 一律拒绝复位；只有“表根本不存在”（只建 common 的新库）才允许继续初始化。
+SET @triage_schema_drift := IF(@triage_ready = 1 AND @triage_has_schedule = 0, 1, 0);
+
+-- 统计 405-461 中被挂号引用的排班条数；表不存在或结构漂移时按 0 处理（动态 SQL，避免静态引用报错）
+SET @demo_referenced := 0;
+SET @sql := IF(@demo_refresh_run = 1 AND @triage_ready = 1 AND @triage_has_schedule = 1,
+    'SET @demo_referenced := (SELECT COUNT(*) FROM triage_registration WHERE schedule_id BETWEEN 405 AND 461)',
+    'SET @demo_referenced := 0');
+PREPARE demo_stmt FROM @sql;
+EXECUTE demo_stmt;
+DEALLOCATE PREPARE demo_stmt;
+
+-- 先打印判定结果，再决定动不动数据
+SELECT CASE
+    WHEN @demo_refresh_run = 0
+        THEN '安全模式：只补缺，未删除任何排班'
+    WHEN @triage_schema_drift = 1
+        THEN '已拒绝复位：triage_registration 已存在但缺少 schedule_id 列（表结构可能已被改动），'
+             '无法判断排班引用关系，为避免误删，本次未删除任何排班；请先核对表结构后再决定是否复位'
+    WHEN @demo_referenced > 0
+        THEN CONCAT('已拒绝复位：405-461 中有 ', @demo_referenced,
+                    ' 条排班已被挂号记录引用（triage_registration.schedule_id），本次未删除任何排班；'
+                    '请先处理这些挂号记录，或改用安全模式（不设 @demo_refresh）')
+    ELSE '复位模式：405-461 未被挂号引用，允许删除并按今天窗口重写'
+  END AS refresh_decision;
+
+-- 只有「复位模式 + 表结构正常 + 未被任何挂号引用」才清空演示段排班；其余情况不删任何行
+SET @sql := IF(@demo_refresh_run = 1 AND @triage_schema_drift = 0 AND @demo_referenced = 0,
+    'DELETE FROM base_schedule WHERE id BETWEEN 405 AND 461',
+    'DO 0');
+PREPARE demo_stmt FROM @sql;
+EXECUTE demo_stmt;
+DEALLOCATE PREPARE demo_stmt;
 -- 口令与 008 一致：demo-only 的 BCrypt 摘要，全部演示账号共用
 INSERT INTO sys_user (id, username, password_hash, enabled) VALUES
     (1304, 'cardio_doctor2', '$2a$10$H0wEROJvHVuaO3/SftTpBuvYjtmbJiNbi8GXNwtVeINIZH4Hz/hTy', 1),
@@ -208,6 +268,8 @@ INSERT IGNORE INTO base_schedule (id, doctor_id, department_id, visit_date, time
     (461, 230, 315, CURDATE() + INTERVAL 2 DAY, 'AFTERNOON', 10, 7);
 
 -- 执行结果回显（方便确认是「补缺」还是「重置」）
-SELECT CONCAT('009 done / refresh=', @demo_refresh, ' / 排班 ', COUNT(*), ' 条') AS result
+SELECT CONCAT('009 done / 模式=', IF(@demo_refresh_run = 1, 'refresh', 'safe'),
+              ' / 被挂号引用=', @demo_referenced,
+              ' / 演示段排班 ', COUNT(*), ' 条') AS result
   FROM base_schedule WHERE id BETWEEN 405 AND 461;
 
