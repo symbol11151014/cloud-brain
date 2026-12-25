@@ -11,8 +11,8 @@ http.interceptors.request.use(config => {
   return config
 })
 
-// 令牌失效统一回登录页；登录接口本身的 401 是账号或密码错误，不在此列。
-// 重定向依赖浏览器路由，SSR/测试环境只清令牌不做跳转。
+// 令牌失效统一清除登录态并回登录页；登录接口本身的 401 是账号或密码错误，不在此列。
+// 本地令牌与 Pinia Store 一起重置，避免守卫误判仍在登录；SSR/测试环境只清令牌不做跳转。
 http.interceptors.response.use(
   response => response,
   error => {
@@ -20,7 +20,11 @@ http.interceptors.response.use(
       && error.config?.url !== '/auth/login') {
       clearToken()
       if (typeof window !== 'undefined') {
-        void import('../router').then(({ default: router }) => {
+        void Promise.all([
+          import('../modules/base/stores/auth'),
+          import('../router'),
+        ]).then(([{ useAuthStore }, { default: router }]) => {
+          useAuthStore().logout()
           if (router.currentRoute.value.path !== '/login') {
             router.push('/login').catch(() => {})
           }
