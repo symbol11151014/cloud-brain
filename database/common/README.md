@@ -47,8 +47,21 @@ mysql -h 127.0.0.1 -u root -p --table cloud_hospital < database/common/900_verif
   mysql ... cloud_hospital -e "SET @demo_refresh := 1; SOURCE .../database/common/009_seed_base_more_demo.sql;"
   ```
 
-  该模式会先 `DELETE` 掉本脚本独占的 `405-461` 这 57 条演示排班再重写（`462` 及以后归其它组与自增，永不触碰）。若这些排班已被挂号外键引用，`DELETE` 会直接报错——
-  这是有意的保护，说明该库已经不适合刷新，请在独立演示库上做。
+  该模式只会 `DELETE` 掉本脚本独占的 `405-461` 这 57 条演示排班再重写（`462` 及以后归其它组与自增，永不触碰）。
+
+  删除前脚本会先做**挂号引用保护检查**：`triage_registration.schedule_id` 并没有指向 `base_schedule` 的外键，
+  所以靠外键报错兜不住。脚本自己统计 `405-461` 中被挂号记录引用的排班条数：
+
+  - **有引用** → 拒绝整段复位，打印「已拒绝复位：405-461 中有 N 条排班已被挂号记录引用……」，一行都不删，
+    其余 `INSERT IGNORE` 照常补缺；
+  - **无引用** → 正常删除重写；
+  - 只建 `common` 的空库里 `triage_registration` 还不存在（或表里没有 `schedule_id` 列）时，按“无引用”处理，不报错。
+
+  自测：`pwsh -File database/common/tests/009_reset_guard_test.ps1`（临时库跑完即删，10 项断言，
+  含「真实挂号引用 408 后执行复位被拒」与「清空挂号后复位恢复」）。
+
+  另外复位开关是**一次性**的：脚本一进来就把 `@demo_refresh` 读进 `@demo_refresh_run` 并立即清零，
+  中途任何语句失败都不会留下“下次再跑又删一遍”的残留标记。
 - 排班日期都用 `CURDATE() + n`，`008` 与 `009` 各自只碰自己的编号段（`401-404` / `405-461`），互不撞唯一键。
 - 建表脚本刻意保持严格 DDL（不加 `IF NOT EXISTS`）：结构漂移要立刻报错，而不是被静默跳过。
 
