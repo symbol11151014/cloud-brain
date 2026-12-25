@@ -4,6 +4,12 @@ export const STATUS_LABEL: Record<string, string> = {
 }
 export const SLOT_LABEL: Record<string, string> = { MORNING: '上午', AFTERNOON: '下午', EVENING: '晚诊' }
 export const REG_STATUS_LABEL: Record<string, string> = { BOOKED: '已预约', CHECKED_IN: '已签到接诊' }
+export const SESSION_STATUS_LABEL: Record<string, string> = { COLLECTING: '采集中', SUMMARIZED: '已出摘要' }
+
+export function fmtDateTime(iso?: string) {
+  if (!iso) return '—'
+  return iso.replace('T', ' ').slice(0, 19)
+}
 
 export function genderLabel(gender?: string) {
   return gender === 'MALE' ? '男' : gender === 'FEMALE' ? '女' : '未知'

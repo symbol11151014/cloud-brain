@@ -29,6 +29,8 @@ export const queries = {
   encounters: (status?: string) => list<S['EncounterQueueItemDTO']>('/encounters', status ? { status } : {}),
   encounter: (id: string) => data<S['EncounterDTO']>(http.get('/encounters/' + id)),
   registration: (id: string) => data<S['RegistrationDTO']>(http.get('/triage/registrations/' + id)),
+  sessions: () => list<S['SessionHistoryItem']>('/triage/sessions'),
+  sessionSummary: (id: string) => data<S['TriageSummaryDTO']>(http.get('/triage/sessions/' + id + '/summary')),
   // 每次就诊只开始一次，重试仍复用同一键，后端按幂等语义返回。
   start: (id: string) => data<S['EncounterDTO']>(
     http.post('/encounters/' + id + '/start', null, { headers: { 'Idempotency-Key': 'encounter-start-' + id } })),
