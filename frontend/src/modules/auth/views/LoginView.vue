@@ -63,18 +63,29 @@ const rules: FormRules = {
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
 
+/** 校验回跳地址：只允许站内路径，拒绝 //（协议相对地址）、/login 与其他内容 */
+function safeRedirect(target: unknown): string {
+  if (
+    typeof target === 'string'
+    && target.startsWith('/')
+    && !target.startsWith('//')
+    && target !== '/login'
+  ) {
+    return target
+  }
+  return '/triage/chat'
+}
+
 async function submit() {
+  if (loading.value) return // 防止回车/连点重复提交
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
   loading.value = true
   try {
     await auth.login({ username: form.username.trim(), password: form.password })
     ElMessage.success('登录成功')
-    // 登录成功后回跳来源页面；无来源时进入导诊聊天页
-    const redirect = typeof route.query.redirect === 'string' && route.query.redirect
-      ? route.query.redirect
-      : '/triage/chat'
-    await router.replace(redirect)
+    // 登录成功后回跳来源页面；来源不可信或缺失时进入导诊聊天页
+    await router.replace(safeRedirect(route.query.redirect))
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '登录失败，请稍后重试')
   } finally {
