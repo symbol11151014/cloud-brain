@@ -26,6 +26,20 @@ class TriageSafetyTest {
     }
 
     @Test
+    void successfulTurnAfterTimeoutUsesModelAgain() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var ai = new DeepSeekInterview(json, input -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new RuntimeException(new java.net.SocketTimeoutException());
+            }
+            return "{\"action\":\"OTHER\"}";
+        });
+        assertTrue(ai.next(List.of("咳嗽")).reply().contains("离线问诊"));
+        assertTrue(ai.next(List.of("咳嗽", "三天")).reply().contains("还有其他不适吗"));
+        assertEquals(2, calls.get());
+    }
+
+    @Test
     void networkFailureFallsBackWithoutExposingDetails() {
         var ai = new DeepSeekInterview(json, p -> {
             throw new RuntimeException(new java.net.SocketTimeoutException("internal details"));
