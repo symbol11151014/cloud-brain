@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN" xml:lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>挂号就诊正式测试报告-2026-12-27</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    span.underline{text-decoration: underline;}
+    div.column{display: inline-block; vertical-align: top; width: 50%;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    ul.task-list{list-style: none;}
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="report.css" />
+  <!--[if lt IE 9]>
+    <script src="//cdnjs.cloudflare.com/ajax/libs/html5shiv/3.7.3/html5shiv-printshiv.min.js"></script>
+  <![endif]-->
+</head>
+<body>
+<h1 id="挂号与就诊正式测试报告">挂号与就诊正式测试报告</h1>
+<table>
+<thead>
+<tr class="header">
+<th>项目</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>测试日期</td>
+<td>2026-12-27</td>
+</tr>
+<tr class="even">
+<td>测试人</td>
+<td>刘佳昕</td>
+</tr>
+<tr class="odd">
+<td>所属项目</td>
+<td>东软云医院 · 云脑诊疗 · 第一组</td>
+</tr>
+<tr class="even">
+<td>被测基线</td>
+<td><code>9f6f56e</code>，<code>fix/triage/optional-session-id</code>，工作树无 tracked 代码修改</td>
+</tr>
+<tr class="odd">
+<td>测试环境</td>
+<td>Windows 11、MySQL 9.7.0、Java 21、Spring Boot 3.5.15、Vue 3/Vite</td>
+</tr>
+<tr class="even">
+<td>服务地址</td>
+<td>MySQL <code>127.0.0.1:3306/cloud_hospital</code>；后端 <code>127.0.0.1:8080</code>；本机前端 <code>127.0.0.1:5173</code></td>
+</tr>
+<tr class="odd">
+<td>测试数据</td>
+<td>仅使用项目文档中的虚构患者、医生和排班；日志不记录 Token、数据库密码、JWT 密钥或验证码</td>
+</tr>
+</tbody>
+</table>
+<h2 id="1-测试结论">1. 测试结论</h2>
+<p>本轮覆盖数据库初始化、直接/导诊后挂号、幂等提交、满号/过期、并发抢号、事务回滚、候诊接诊、权限、完成就诊及患者历史查询。</p>
+<ul>
+<li>按详细用例编号执行 20 项：19 项通过，REG-06 的数据回滚断言通过，异常日志证据待补。</li>
+<li>后端全量测试：164 个测试，Failures=0、Errors=0、Skipped=35，BUILD SUCCESS。跳过项主要依赖特定 MySQL/演示环境，不计为已通过的真实数据库场景。</li>
+<li>本机浏览器冒烟通过：患者 101 完成真实页面挂号，生成 registrationId=4、encounterId=4；医生 208 完成候诊、开始接诊并进入 <code>/prescription/4</code>，控制台 0 error。</li>
+<li>AI 自然语言挂号尚未通过：当前环境返回“智能查号未启用”。组长将在统一 AI 环境验证，本报告不将其计为通过。</li>
+<li>病历归档和处方确认的部分状态由 SQL 夹具构造，只能证明 <code>isArchived</code>、<code>hasDrafts</code> 谓词及完成就诊逻辑，不代表第二、三组完整页面流程已验收。</li>
+</ul>
+<h2 id="2-数据库与公共数据">2. 数据库与公共数据</h2>
+<table>
+<thead>
+<tr class="header">
+<th>编号</th>
+<th>测试场景</th>
+<th>前置条件</th>
+<th>操作步骤</th>
+<th>预期结果</th>
+<th>实际结果</th>
+<th>是否通过</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>DB-01</td>
+<td>空库初始化</td>
+<td>已创建 <code>cloud_hospital</code>，库中无业务表</td>
+<td>按序执行 common 001–009、triage 001–004，以及处方和病历脚本</td>
+<td>全部脚本成功，无缺表或顺序错误</td>
+<td>13 个 common/triage 脚本及 7 个处方/病历脚本均成功；009 为 safe 模式，未删除排班</td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>DB-02</td>
+<td>公共数据自检</td>
+<td>DB-01 完成</td>
+<td>执行 <code>database/common/900_verify_common.sql</code></td>
+<td>19 项检查全部 PASS</td>
+<td>19/19 PASS；33 账号、3 患者、15 科室、30 医生、61 排班</td>
+<td>是</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-挂号与号源用例">3. 挂号与号源用例</h2>
+<table>
+<thead>
+<tr class="header">
+<th>编号</th>
+<th>测试场景</th>
+<th>前置条件</th>
+<th>操作步骤</th>
+<th>预期结果</th>
+<th>实际结果</th>
+<th>是否通过</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>REG-01</td>
+<td>普通直接挂号</td>
+<td>患者 101 已登录；401 为未来日期且余号 6；患者未预约 401</td>
+<td>POST <code>/triage/registrations</code>，请求体省略 sessionId，scheduleId=401、confirmed=true，携带固定幂等键</td>
+<td>返回 registrationId/encounterId；生成 BOOKED 挂号和 WAITING 就诊；余号减 1</td>
+<td>registrationId=1、encounterId=1、status=BOOKED；401 余号 6→5；数据库记录正确</td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>REG-02</td>
+<td>同一幂等键重放</td>
+<td>REG-01 已提交</td>
+<td>使用完全相同的请求体、患者和 <code>Idempotency-Key</code> 再请求一次</td>
+<td>返回原挂号和就诊；只扣一次号，不新增记录</td>
+<td>返回 registrationId=1、encounterId=1；余号保持 5；挂号、就诊、幂等记录各 1 条</td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>REG-03</td>
+<td>满号排班挂号</td>
+<td>患者 101 未预约 402；402 remaining=0</td>
+<td>使用新幂等键请求 scheduleId=402</td>
+<td>HTTP 409/10009；不新增挂号、就诊、幂等记录，余号不变</td>
+<td>HTTP 409/10009“该排班号源已约满”；余号 0，三类记录均 0；traceId=<code>6d04c504-d274-430c-8c6a-582fc000e7c2</code></td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>REG-04</td>
+<td>过期排班挂号</td>
+<td>405 为当天 MORNING；数据库时间 13:22，已过 11:30 截止；余号 5</td>
+<td>使用新幂等键请求 scheduleId=405</td>
+<td>HTTP 422/10022；不扣号、不写业务记录</td>
+<td>结果符合；余号 5，挂号/就诊/幂等记录均 0；traceId=<code>746781f8-faa4-4a06-8be0-24d955b4e29b</code></td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>REG-05</td>
+<td>并发抢最后一个号</td>
+<td>403 remaining=1；患者 101、102 均未预约 403；两账号已登录</td>
+<td>两个独立 PowerShell Job 等待同一起始时间，分别使用独立幂等键并发提交</td>
+<td>最多一人成功；余号不为负；只有一条挂号和就诊</td>
+<td>101 成功得到 registrationId=2/encounterId=2；102 为 409；余号 0，仅一条挂号、就诊及成功方幂等关联</td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>REG-06</td>
+<td>扣号后写入失败回滚</td>
+<td>患者 102 未预约 401；余号 5；临时触发器不存在</td>
+<td>创建 BEFORE INSERT 触发器使 <code>triage_registration</code> 插入失败，发起挂号，捕获响应并删除触发器，再查余号和记录</td>
+<td>扣号及幂等写入全部回滚；无挂号/就诊/幂等残留；触发器清理</td>
+<td>HTTP 500 后余号仍为 5；三类记录均 0；trigger_remaining=0，<code>ROLLBACK_RESULT=PASS</code></td>
+<td>数据结果通过；异常日志待补</td>
+</tr>
+<tr class="odd">
+<td>REG-07</td>
+<td>AI 导诊摘要后挂号</td>
+<td>患者 101 新建 sessionId=1，完成两轮症状对话并生成摘要；410 有余号 8</td>
+<td>请求体携带 <code>"sessionId":"1"</code>、scheduleId=410、confirmed=true</td>
+<td>挂号成功且与 sessionId 关联；余号减 1</td>
+<td>registrationId=3、encounterId=3；<code>triage_registration.session_id=1</code>；410 余号 8→7</td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>REG-08</td>
+<td>显式 null sessionId</td>
+<td>患者 101 已登录；使用新幂等键</td>
+<td>请求体传 <code>"sessionId":null</code>，其余字段合法</td>
+<td>HTTP 400/10001，不生成挂号</td>
+<td>符合；traceId=<code>1574701d-a71b-4877-8dab-18d7feb75b83</code></td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>REG-09</td>
+<td>显式空字符串 sessionId</td>
+<td>患者 101 已登录；使用新幂等键</td>
+<td>请求体传 <code>"sessionId":""</code>，其余字段合法</td>
+<td>HTTP 400/10001，不生成挂号</td>
+<td>符合；traceId=<code>fc6119f3-0025-4545-86e5-d7b0299b80da</code></td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>REG-10</td>
+<td>同幂等键用于不同请求体</td>
+<td>已存在键 <code>mysql-direct-401-001</code>，原请求为 401</td>
+<td>保持该键不变，将 scheduleId 改为 410 后提交</td>
+<td>HTTP 409/10009，不创建新挂号</td>
+<td>返回“幂等键已用于不同的挂号请求”；traceId=<code>1e89d60a-591e-42d0-9fd0-be416cb063d2</code>；患者就诊总数未增加</td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>REG-11</td>
+<td>使用他人导诊会话</td>
+<td>会话 1 属于患者 101；患者 102 已登录且无该排班挂号</td>
+<td>患者 102 在挂号请求中携带 sessionId=1</td>
+<td>HTTP 403/20003，不生成挂号或就诊</td>
+<td>返回“无权使用该导诊会话挂号”；traceId=<code>f89a7934-aeac-4c7e-bf59-6536f7edbf08</code>；102 就诊总数 0→0</td>
+<td>是</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-候诊接诊与完成就诊用例">4. 候诊、接诊与完成就诊用例</h2>
+<table>
+<thead>
+<tr class="header">
+<th>编号</th>
+<th>测试场景</th>
+<th>前置条件</th>
+<th>操作步骤</th>
+<th>预期结果</th>
+<th>实际结果</th>
+<th>是否通过</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>ENC-01</td>
+<td>医生候诊列表</td>
+<td>doctorId=201 已登录；encounterId=1 为 WAITING 且属于 201</td>
+<td>GET <code>/encounters?status=WAITING</code></td>
+<td>仅返回本人队列及必要患者快照字段</td>
+<td>total=1；encounterId=1、registrationId=1、patientId=101、queueNumber=1、日期时段正确</td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>ENC-02</td>
+<td>开始接诊及同键重放</td>
+<td>encounterId=1 为 WAITING；医生 201 为负责医生</td>
+<td>使用幂等键 <code>mysql-start-1-001</code> 调用 start 两次</td>
+<td>首次进入 IN_PROGRESS；重放稳定；仅一条操作记录</td>
+<td>两次均 IN_PROGRESS；挂号 CHECKED_IN；started_at 有值、completed_at=NULL；startEncounter 记录 1 条</td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>ENC-03</td>
+<td>同接诊操作更换幂等键</td>
+<td>encounterId=1 已 IN_PROGRESS</td>
+<td>使用新键 <code>mysql-start-1-002</code> 再次 start</td>
+<td>HTTP 409/10009，不重复推进状态</td>
+<td>符合；traceId=<code>cb3a136e-b2cb-4e22-b32c-1f1a842465db</code></td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>ENC-04</td>
+<td>非所属医生接诊</td>
+<td>encounterId=1 属于 doctorId=201；doctorId=202 已登录</td>
+<td>医生 202 对 encounterId=1 调用 start</td>
+<td>HTTP 403/20003</td>
+<td>返回“仅负责该就诊的医生可执行此操作”；traceId=<code>6f0b079b-190d-4dee-90b1-9fac33d4aa4d</code></td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>ENC-05</td>
+<td>未归档病历禁止完成</td>
+<td>encounterId=1 为 IN_PROGRESS；无 ARCHIVED 病历</td>
+<td>调用 complete，查询就诊和完成幂等记录</td>
+<td>HTTP 409；状态和 completed_at 不变，无完成记录</td>
+<td>返回“病历归档后才能完成就诊”；仍 IN_PROGRESS、completed_at=NULL、complete 请求记录 0</td>
+<td>是</td>
+</tr>
+<tr class="even">
+<td>ENC-06</td>
+<td>有处方草稿禁止完成</td>
+<td>encounterId=2 已 IN_PROGRESS；存在 ARCHIVED 病历夹具和 DRAFT 处方夹具</td>
+<td>调用 complete，查询状态及完成幂等记录</td>
+<td><code>isArchived=true</code> 后 <code>hasDrafts=true</code> 仍拦截；不完成</td>
+<td>返回 409/10009“请先处理未确认处方”；仍 IN_PROGRESS，完成记录 0</td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>ENC-07</td>
+<td>无草稿后完成并重放、查历史</td>
+<td>ENC-06 数据保留；将处方夹具更新为 CONFIRMED，DRAFT 数为 0</td>
+<td>使用新幂等键完成 encounterId=2；同键重放；查询患者就诊历史和归档病历历史</td>
+<td>COMPLETED；重放稳定；历史可查；仅一条完成操作</td>
+<td>完成及重放均 COMPLETED；completed_at=2026-12-27 13:38:55.932；历史均包含 encounterId=2；complete 记录 1 条</td>
+<td>是</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-全量回归与页面冒烟">5. 全量回归与页面冒烟</h2>
+<table>
+<thead>
+<tr class="header">
+<th>编号</th>
+<th>测试场景</th>
+<th>前置条件</th>
+<th>操作步骤</th>
+<th>预期结果</th>
+<th>实际结果</th>
+<th>是否通过</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>FULL-01</td>
+<td>后端全量测试</td>
+<td>被测代码为 <code>9f6f56e</code>；测试依赖可用</td>
+<td>在 <code>backend</code> 执行 <code>mvn test</code></td>
+<td>编译和测试成功，无失败/错误</td>
+<td>164 个测试，0 Failure、0 Error、35 Skipped，BUILD SUCCESS，16.766 秒</td>
+<td>是（跳过项另计）</td>
+</tr>
+<tr class="even">
+<td>UI-01</td>
+<td>患者浏览器直接挂号</td>
+<td>前端 5173、后端 8080 已启动；患者 101 登录</td>
+<td>首页→直接挂号→消化内科→明天→选择刘颖医生排班→确认</td>
+<td>省略 sessionId 也能成功，显示挂号回执</td>
+<td>scheduleId=417，registrationId=4、encounterId=4；回执和挂号详情正常；“我的就诊”可见</td>
+<td>是</td>
+</tr>
+<tr class="odd">
+<td>UI-02</td>
+<td>医生候诊和接诊跳转</td>
+<td>UI-01 生成 encounterId=4；doctorId=208 登录</td>
+<td>候诊列表选择 #4→开始接诊→确认；随后从接诊中列表再次进入</td>
+<td>进入正确 <code>/prescription/4</code>；重复进入不重复 start</td>
+<td>首次进入 <code>/prescription/4</code>；再次通过“进入问诊工作台”进入；控制台 0 error</td>
+<td>是</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6-重点证据索引">6. 重点证据索引</h2>
+<table>
+<thead>
+<tr class="header">
+<th>重点项</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>并发抢最后一个号</td>
+<td><code>evidence/concurrency-403-terminal-transcript.txt</code>：101 HTTP 200、102 HTTP 409、余号 0、仅 registrationId=2；原始终端输出转录</td>
+</tr>
+<tr class="even">
+<td>幂等提交</td>
+<td><code>evidence/boundary-test-results.json</code>、<code>evidence/review-replay-results.json</code>；REG-02/10 的 ID、余号和记录数见本报告及联调记录</td>
+</tr>
+<tr class="odd">
+<td>事务回滚</td>
+<td><code>evidence/rollback-401-terminal-transcript.txt</code>：before/after 余号均为 5，挂号/就诊/请求记录均为 0，触发器已删除；异常堆栈日志仍待从后端窗口补录</td>
+</tr>
+<tr class="even">
+<td>全量测试</td>
+<td><code>evidence/full-backend-test-summary.txt</code></td>
+</tr>
+<tr class="odd">
+<td>页面证据</td>
+<td><code>evidence/screenshots/01-patient-home.png</code> 至 <code>07-in-progress-reopen.png</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="7-缺陷与风险">7. 缺陷与风险</h2>
+<p>完整负责人、修复状态和回归结果见同目录《缺陷清单.md》。当前未修复项包括：</p>
+<ul>
+<li>BUG-01：triage 未知异常缺少统一响应和 traceId。</li>
+<li>BUG-02：挂号详情存在未实现的取消/改期文案。</li>
+<li>BUG-03：挂号重放返回当前状态而非首次 BOOKED。</li>
+<li>BUG-04：幂等键大小写受 MySQL 排序规则影响。</li>
+<li>BUG-05：跨模块医生权限异常在处方写接口退化为 500。</li>
+<li>RISK-01/02：导诊内号源异常映射、截止校验与行锁等待竞态，待专项复测。</li>
+</ul>
+<h2 id="8-尚未完成的联合验收">8. 尚未完成的联合验收</h2>
+<ol type="1">
+<li>补 REG-06 后端异常日志及前后数据库对比原始证据。</li>
+<li>与马畅、耿旖谦进行多人浏览器联合回归。</li>
+<li>与第二、三组通过真实流程完成处方确认、病历归档，不使用 SQL 夹具替代。</li>
+<li>组长统一 AI 环境下补测自然语言查号、选排班、确认挂号。</li>
+<li>性能测试在独立库或明确排班执行，不在共享联调库直接施压。</li>
+<li>缺陷修复后在原 PR/分支提交并更新回归结果，不由测试人自行合并。</li>
+</ol>
+<h2 id="9-页面截图">9. 页面截图</h2>
+<h3 id="91-直接挂号成功回执">9.1 直接挂号成功回执</h3>
+<p><img src="evidence/screenshots/03-registration-receipt.png" alt="挂号成功回执" /></p>
+<h3 id="92-患者我的就诊">9.2 患者我的就诊</h3>
+<p><img src="evidence/screenshots/04-patient-visits.png" alt="患者我的就诊" /></p>
+<h3 id="93-医生候诊列表">9.3 医生候诊列表</h3>
+<p><img src="evidence/screenshots/05-doctor-waiting.png" alt="医生候诊列表" /></p>
+<h3 id="94-开始接诊后进入问诊工作台">9.4 开始接诊后进入问诊工作台</h3>
+<p><img src="evidence/screenshots/06-after-start.png" alt="进入问诊工作台" /></p>
+</body>
+</html>

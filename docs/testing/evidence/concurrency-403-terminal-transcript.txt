@@ -1,0 +1,24 @@
+并发抢最后一个号：终端输出转录
+日期：2026-12-27
+来源：PowerShell 终端输出（由操作者随后粘贴到对话；不是脚本自动保存的原始 stdout 文件）
+脱敏：不含 Token、密码、密钥。
+
+schedule=403 remaining_before=1
+existing_registrations_for_101_102=0
+Requests will start at 12/27/2026 13:24:33
+
+Label      : patient101
+HttpStatus : 200
+Body       : {"code":0,"message":"操作成功","data":{"registrationId":"2","patientId":"101","scheduleId":"403","encounterId":"2","status":"BOOKED"},"traceId":"b3f454ee-ed12-4a85-9597-723087d957f1"}
+
+Label      : patient102
+HttpStatus : 409
+Body       : {"code":10009,"message":"该排班号源已约满","data":null,"traceId":"81ee8d08-aa31-477d-912c-796ea0bab171"}
+
+数据库查询结果：
+- base_schedule.id=403：remaining_quota=0
+- triage_registration：仅 id=2、patient_id=101、schedule_id=403、queue_number=1、status=BOOKED
+- base_encounter：仅 encounter_id=2、registration_id=2、patient_id=101、doctor_id=202、status=WAITING
+- triage_registration_request：仅患者 101 的 mysql-concurrency-403-101 关联 registrationId=2；患者 102 无成功关联
+
+结论：两名患者并发抢最后一个号，一人成功，另一人 409；未超卖，未产生第二条挂号或就诊。
