@@ -337,7 +337,10 @@ function save(){
 
 <template>
 <div class="rx48">
-  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1></div></header>
+  <header class="rx-header">
+    <svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg>
+    <div><small>云脑诊疗　/　门诊工作台</small><h1>处方助手</h1></div>
+  </header>
   <main>
     <div v-if="error" role="alert" class="notice">{{error}} <button v-if="!visit" @click="load">重试</button></div>
     <div v-if="!visit && busy" class="card">正在读取就诊资料…</div>
@@ -446,7 +449,7 @@ function save(){
           </div>
           <footer v-if="editing">
               <div v-if="!checkedRisk" class="pending"><b>用药审核</b><span>{{pendingLabel}}</span></div>
-              <div v-else class="notice" :class="{pass:checkedRisk==='PASS'}" role="status">
+              <div v-else class="notice" :class="{pass:checkedRisk==='PASS',blocked:checkedRisk==='BLOCK'}" role="status">
                 <strong>{{labels[checkedRisk]}}</strong>
                 <span v-if="checkedRisk==='BLOCK' && check?.modelReview===null"> · 复核未完成</span>
                 <div v-for="note in unmatchedFindings" :key="note">{{note}}</div>

@@ -128,7 +128,7 @@ function up(event:PointerEvent){
   if(!drag.moved&&drag.node)choose(drag.node)
   drag=undefined
 }
-const colors={PASS:'#829bb8',BLOCK:'#db544a',UNKNOWN:'#cd8b23',WARNING:'#cd8b23'}
+const colors={PASS:'#749d99',BLOCK:'#db544a',UNKNOWN:'#cd8b23',WARNING:'#cd8b23'}
 const findings=computed(()=>{
   const groups:{risk:Trace['risk'];drug:string;names:string[];entries:{source:string;reason:string}[]}[]=[]
   for(const path of warnings.value){
@@ -196,7 +196,7 @@ const findings=computed(()=>{
             <g v-if="!e.pair||links.length<12||selected&&e.related.has(selected)" class="edge-label"
                 @pointerdown="down($event,e,e.key)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined">
               <title>{{e.label}}</title>
-              <rect :x="e.x-e.label.length*7-11" :y="e.y-11" :width="e.label.length*14+22" height="22" rx="11" fill="#f5f9fe" stroke="#d4e1ef"/>
+              <rect :x="e.x-e.label.length*7-11" :y="e.y-11" :width="e.label.length*14+22" height="22" rx="11" fill="var(--rx-field)" stroke="var(--rx-control)"/>
               <text :x="e.x" :y="e.y" class="relation">{{e.label}}</text>
             </g>
           </g>
@@ -221,39 +221,42 @@ const findings=computed(()=>{
 </template>
 <style scoped>
 .rx48 .risk-graph{padding:10px 18px;overflow:visible;min-width:0}
-.graph-head,.controls,.explain{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.rx48 .graph-head h2{border:none;margin:0;padding:0;font-size:16px}
+.graph-head,.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rx48 .graph-head h2{border:none;margin:0;padding:0}
 .controls{margin-left:auto;gap:6px}
-.rx48 .controls button,.controls select{font:inherit;font-size:13px;background:white;border:1px solid #d5e1ee;border-radius:7px;height:29px;color:#275886;padding:0 10px}
-.rx48 .controls .switch button[aria-pressed=true]{background:#eaf3ff;color:#0764cf;border-color:#86b9fa}
-.switch button:first-child{border-radius:7px 0 0 7px}
-.switch button:last-child{border-radius:0 7px 7px 0}
+.rx48 .controls button,.controls select{font:inherit;font-size:13px;background:var(--rx-tint);border:1px solid var(--rx-control);border-radius:8px;height:31px;font-weight:600;color:var(--rx-action);padding:0 10px}
+.rx48 .controls .switch button[aria-pressed=true]{background:var(--rx-selected);color:var(--rx-action);border-color:var(--rx-brand)}
+.switch button:first-child{border-radius:8px 0 0 8px}
+.switch button:last-child{border-radius:0 8px 8px 0}
 .risk-graph{position:relative}
 .resize-bar{position:absolute;inset:-6px 0 auto;height:13px;cursor:ns-resize;touch-action:none;user-select:none;display:grid;place-items:center;z-index:1}
-.resize-bar::after{content:'';width:56px;height:4px;border-radius:4px;background:#a7bed8}
-.resize-bar:hover::after,.resize-bar:focus-visible::after,.resize-bar:active::after{background:#377deb}
+.resize-bar::after{content:'';width:56px;height:4px;border-radius:4px;background:var(--rx-grip)}
+.resize-bar:hover::after,.resize-bar:focus-visible::after,.resize-bar:active::after{background:var(--rx-brand)}
 .risk-graph>p,.risk-graph>.graph-head+.explain{height:var(--empty-height,auto);max-height:var(--empty-height,84px);overflow:auto}
 .plot{overflow:auto}
-svg{display:block;margin:auto;user-select:none}
+/* Keep the ingredient column visible on desktop and allow horizontal scrolling on phones. */
+svg{display:block;max-width:max(100%,920px);margin:auto;user-select:none}
 .edge-label,.vertex{cursor:grab;touch-action:none}
 .edge-label:active,.vertex:active{cursor:grabbing}
 .dim{opacity:.22}
-.vertex:hover rect,.vertex:focus-visible rect,.vertex.chosen rect{stroke:#1872e5;stroke-width:2}
+.vertex:hover rect,.vertex:focus-visible rect,.vertex.chosen rect{stroke:var(--rx-brand);stroke-width:2}
 @media(min-width:851px) and (max-height:760px){.rx48 .risk-graph{padding:6px 16px}}
-.node{fill:#edf5ff;stroke:#c3d6ec;stroke-width:1.3}
-.patient rect{fill:#dfeeff;stroke:#689ff4}
+.node{fill:var(--rx-selected);stroke:var(--rx-link-border);stroke-width:1.3}
+.patient rect{fill:#d9f2eb;stroke:var(--rx-brand)}
 .warn rect{fill:#fff4d4;stroke:#edb649}
 .block rect{fill:#ffebe9;stroke:#e36b61}
-text{font:600 16px 'Microsoft YaHei',sans-serif;text-anchor:middle;dominant-baseline:central;fill:#164674}
+text{font:600 16px 'Microsoft YaHei',sans-serif;text-anchor:middle;dominant-baseline:central;fill:var(--rx-strong)}
 .drug-title{font-size:15px}
 .drug-product{font-size:13px;font-weight:500}
-.relation{font-weight:500;font-size:14px;fill:#42658a}
+.relation{font-weight:500;font-size:14px;fill:#416c69}
 .block text{fill:#b1322a}
-.explain{display:flex;gap:6px 24px;max-height:52px;overflow:auto;border-top:1px solid #edf1f7;padding-top:4px;font-size:13px;color:#385673}
+.explain{display:flex;flex-direction:column;gap:4px;max-height:84px;flex-shrink:0;overflow:auto;overflow-wrap:anywhere;border-top:1px solid var(--rx-border);padding-top:4px;font-size:13px;color:var(--rx-copy)}
+.explain>span{flex-shrink:0}
 .explain b{margin-right:7px}
-.explain .finding-drug{font-size:13px;color:#174d84;padding:2px 6px;margin-right:4px;background:#edf5ff}.explain .finding-drug[aria-pressed=true]{background:#174d84;color:white}.explain{max-height:84px;flex-direction:column;gap:4px;flex-shrink:0}
+.explain .finding-drug{font-size:13px;color:var(--rx-strong);padding:2px 6px;margin-right:4px;background:var(--rx-selected)}
+.explain .finding-drug[aria-pressed=true]{background:var(--rx-strong);color:white}
 .BLOCK{color:#b53630}.UNKNOWN,.WARNING{color:#975500}.PASS{color:#087858}
 @media(max-width:850px){.rx48 .risk-graph{margin-top:12px}}
 .source-label{white-space:nowrap;font-weight:600}
-.source-label::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#42658a;margin:0 9px;vertical-align:middle}
+.source-label::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#416c69;margin:0 9px;vertical-align:middle}
 </style>

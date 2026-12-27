@@ -102,10 +102,10 @@ defineExpose({reset})
 
 <style scoped>
 .dx-top{display:flex;align-items:center;justify-content:space-between}
-.dx-top button{background:transparent;border:0;color:#1762bf;padding:2px 6px;min-height:0}
+.dx-top button{background:transparent;border:0;color:var(--rx-action);padding:2px 6px;min-height:0}
 .dx-pick .dx-fields{margin-top:8px}
 .rx48 .columns>.card:first-child .dx-pick .dx-fields label{display:block;white-space:nowrap}
 .dx-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(100px,1fr);gap:12px}
 .dx-fields label{min-width:0}
-.dx-code,.dx-code input{color:#59708b;font-weight:400}
+.dx-code,.dx-code input{color:var(--rx-muted);font-weight:400}
 </style>

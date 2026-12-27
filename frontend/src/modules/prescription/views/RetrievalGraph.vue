@@ -34,17 +34,17 @@ const sources=computed(()=>[...new Set(paths.value.map(p=>p.source).filter(Boole
 </template>
 <style scoped>
 .retrieval header,nav,.chain{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
-.retrieval header{color:#185395;font-size:14px}
+.retrieval header{color:var(--rx-action);font-size:14px}
 .retrieval h2{border:0;margin:0;padding:0}
 nav{margin:8px 0}
 nav button{font-size:14px;padding:4px 10px}
-nav button[aria-pressed=true]{background:#edf5ff;border-color:currentColor;box-shadow:inset 0 -2px currentColor}
-.chain{color:#164c80;font-size:15px}
+nav button[aria-pressed=true]{background:var(--rx-selected);border-color:currentColor;box-shadow:inset 0 -2px currentColor}
+.chain{color:var(--rx-strong);font-size:15px}
 .chain small{font-size:13px}
 .retrieval .red{color:#ad322b}
 nav button.red[aria-pressed=true]{background:#fff2ef}
-details{margin-top:6px;font-size:14px;color:#465e77}
-summary{cursor:pointer;color:#145bb2}
+details{margin-top:6px;font-size:14px;color:var(--rx-copy)}
+summary{cursor:pointer;color:var(--rx-action)}
 @media(prefers-reduced-motion:no-preference){.chain b{animation:enter .23s backwards}.chain b:nth-of-type(2){animation-delay:.1s}.chain b:nth-of-type(3){animation-delay:.2s}.chain b:nth-of-type(4){animation-delay:.3s}}
 @keyframes enter{from{opacity:0;transform:translateX(-6px)}}
 </style>

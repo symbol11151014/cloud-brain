@@ -53,7 +53,7 @@ async function view(row:MedicalRecordSummaryDTO){
   </details>
 </template>
 <style scoped>
-summary{cursor:pointer;color:#1762bf;font-size:14px}
+summary{cursor:pointer;color:var(--rx-action);font-size:14px}
 details{margin-bottom:10px}
 button{margin:6px 6px 0 0}
 </style>

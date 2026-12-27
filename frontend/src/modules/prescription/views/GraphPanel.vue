@@ -31,6 +31,6 @@ function move(e:PointerEvent){
 .retrieval{--panel-limit:64vh}
 .scroll{flex:1 1 auto;padding:13px 18px;overflow:auto;min-height:0}
 .grip{position:absolute;inset:-7px 0 auto;height:15px;display:grid;place-items:center;cursor:ns-resize;touch-action:none;z-index:2}
-.grip:after{content:'';width:64px;height:5px;border-radius:5px;background:#9db7d5}
-.grip:hover:after,.grip:active:after,.grip:focus-visible:after{background:#2265ba}
+.grip:after{content:'';width:64px;height:5px;border-radius:5px;background:var(--rx-grip)}
+.grip:hover:after,.grip:active:after,.grip:focus-visible:after{background:var(--rx-brand)}
 </style>
