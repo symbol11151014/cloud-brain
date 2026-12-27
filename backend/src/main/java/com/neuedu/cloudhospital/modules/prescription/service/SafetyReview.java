@@ -121,7 +121,9 @@ public class SafetyReview {
                 drug.sourceVersion(),dx,drug.name());
             for(var edge:edges(drug)) {
                 var from=allergens.get(edge.substance());
-                if(from==null) {
+                if(from==null && edge.substance().equals("左西替利嗪") && allergens.containsKey("西替利嗪")) {
+                    add(BLOCK,"左西替利嗪说明书列明西替利嗪过敏禁忌","DailyMed 4.1 · 5d6941c7-ef0a-48d3-93dc-53bc2c9789de",drug.name(),edge.substance(),"西替利嗪","过敏史");
+                } else if(from==null) {
                     add(PASS,"成分关系",edge.source(),drug.name(),edge.substance());
                 } else if(from.get(0).equals(edge.substance())) {
                     add(BLOCK,"命中过敏成分",edge.source(),drug.name(),edge.substance(),"过敏史");

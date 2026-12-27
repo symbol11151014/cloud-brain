@@ -13,7 +13,9 @@ export function layout(paths:Evidence[], patient:string, diagnosis:string, drugs
   const names=[...new Set(paths.flatMap(p=>p.nodes).filter(n=>drugs.includes(n)))]
   const allergies=[...new Set(paths.filter(p=>p.nodes.length===4&&p.nodes[3]==='过敏史').map(p=>p.nodes[2]))].filter(n=>!names.includes(n))
   const rows=[...allergies,...names]
-  const row=(i:number)=>22+i*58
+  // Reserve a lane above the prescription for direct patient-to-ingredient links.
+  const directAllergy=paths.some(p=>p.nodes.length===3 && p.nodes[2]==='过敏史')
+  const row=(i:number)=>(directAllergy?54:22)+i*58
   let lane=0
   // Keep ingredients in the same vertical order as their prescription drugs.
   const order=(p:Evidence)=>p.reason==='成分关系'?rows.indexOf(p.nodes[0]):-1
@@ -57,9 +59,10 @@ export function layout(paths:Evidence[], patient:string, diagnosis:string, drugs
       const d=drug(a), ingredient=node('ingredient',b,3,p.risk)
       link(d,ingredient,'含有',p.risk)
       if(p.nodes.length===4){
-        const prior=drug(c)
+        const contraindication=p.source.startsWith('DailyMed')
+        const prior=contraindication?node('ingredient',c,2,p.risk,rows.indexOf(c)):drug(c)
         link(root,prior,'过敏记录')
-        link(prior,ingredient,'含有',p.risk)
+        link(prior,ingredient,contraindication?'禁忌关联':'含有',p.risk)
       }else link(root,ingredient,'过敏记录',p.risk)
     }else if(p.nodes.length===3&&(b==='同方药品'||b==='当前用药')){
       const d=drug(a)
@@ -93,6 +96,11 @@ export function route(e:Link,positions:Record<string,Point>,bend?:Point){
       return (v.x+k*dx)+' '+(v.y+k*dy)
     }
     return {d:`M${anchor(a)} L${bend.x} ${bend.y} L${anchor(b)}`,x:bend.x,y:bend.y}
+  }
+  if(e.label==='过敏记录' && e.b.id.startsWith('ingredient:') && a.y>38 && b.y>38 && b.x-a.x>150){
+    const y=14
+    const d=`M${a.x} ${a.y-16} Q${a.x} ${y} ${a.x+48} ${y} H${b.x-48} Q${b.x} ${y} ${b.x} ${b.y-20}`
+    return {d,x:(a.x+b.x)/2,y}
   }
   const y=(a.y+b.y)/2
   if(Math.abs(a.x-b.x)<145&&(!e.pair||Math.abs(a.y-b.y)<=70)){

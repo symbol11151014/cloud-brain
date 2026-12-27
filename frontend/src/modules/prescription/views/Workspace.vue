@@ -3,46 +3,24 @@ import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {isAxiosError} from 'axios'
 import type {ClinicalInfoDTO, DiagnosisDTO, EncounterDTO, HealthProfileDTO, PatientDTO,
   PrescriptionDTO, PrescriptionItemDTO, DrugDTO} from '../../../types/shared'
-import {rx,type Check,type Match,type Suggestion,type AiReview} from '../api/rx'
+import {rx,type Check,type Match,type Suggestion,type ReviewOutcome} from '../api/rx'
 import RecordHistory from './RecordHistory.vue'
+import GraphPanel from './GraphPanel.vue'
+import RetrievalGraph from './RetrievalGraph.vue'
 import RiskGraph from './RiskGraph.vue'
 import EvidencePanel from './EvidencePanel.vue'
 import {normalizeQuantity,validQuantity,calculateQuantity,sumQuantities} from './quantity'
 import '../workspace.css'
-import knownDiagnoses from './diagnoses.json'
+import DiagnosisEditor from './DiagnosisEditor.vue'
 
 const {id}=defineProps<{id:string}>()
 const visit=ref<EncounterDTO>(), patient=ref<PatientDTO>(), profile=ref<HealthProfileDTO>()
-const catalog=JSON.parse(document.querySelector('script#rx-training')?.textContent||'[]') as string[][]
-const training=catalog.length>0
-type DemoCaseOption={id:string;title:string;description:string}
-const demoCases:DemoCaseOption[]=[
-  {id:'allergy',title:'新建过敏演示病例',description:'每次创建全新就诊，只带入西替利嗪过敏史'},
-  {id:'new',title:'新建随机病例',description:'进入原有的新病例演示流程'},
-]
-const casePickerOpen=ref(false)
-function newCase(){
-  if(!dirty.value||windowConfirm())casePickerOpen.value=true
-}
-function openCase(option:DemoCaseOption){
-  casePickerOpen.value=false
-  if(option.id==='new'){location.assign('/new-case');return}
-  if(option.id==='allergy'){location.assign('/new-allergy-case');return}
-  if(option.id!==id)location.assign('/prescription/'+option.id)
-}
 const info=reactive<ClinicalInfoDTO>({encounterId:id,chiefComplaint:'',presentIllness:''})
 const dxList=ref<DiagnosisDTO[]>([]), dxId=ref(''), suggestions=ref<Suggestion[]>([])
-const diagnosis=reactive({diagnosisCode:'',diagnosisName:''})
+const diagnosisEditor=ref<InstanceType<typeof DiagnosisEditor>>()
 const orders=ref<PrescriptionDTO[]>([]), order=ref<PrescriptionDTO>()
-const lines=ref<PrescriptionItemDTO[]>([]), check=ref<Check>(), candidates=ref<Match[]>([])
+const lines=ref<PrescriptionItemDTO[]>([]), check=ref<ReviewOutcome>(), candidates=ref<Match[]>([])
 const excludedCandidates=ref<Match[]>([])
-function evidenceNodes(path:NonNullable<Match['paths']>[number]){
-  return path.nodes.includes('过敏史') ? [...path.nodes].reverse() : path.nodes
-}
-function recommendationNodes(candidate:Match){
-  const ingredient=candidate.paths?.find(path=>path.risk==='PASS' && path.reason==='成分关系')?.nodes[1]
-  return [dxName.value||'已确认诊断',candidate.drug.name,...(ingredient?[ingredient]:[])]
-}
 const dxKey=(d:Pick<DiagnosisDTO,'diagnosisCode'|'diagnosisName'>)=>
   JSON.stringify([d.diagnosisCode.trim().toUpperCase(),d.diagnosisName.trim()])
 const uniqueDiagnoses=computed(()=>{
@@ -90,9 +68,15 @@ const totals=computed(()=>{
 })
 const graph=ref<InstanceType<typeof RiskGraph>>()
 const focusName=ref('')
-const refresh=ref(0)
 const checking=ref(false), checkFailed=ref(false)
 const graphRisk=ref<Check['risk']>()
+const checkedRisk=computed(()=>check.value && (graphRisk.value==='BLOCK'?'BLOCK':check.value.decision))
+const pendingLabel=computed(()=>{
+  if(dirty.value)return '已修改，待复查'
+  if(checking.value)return '正在检查…'
+  if(checkFailed.value)return graphRisk.value==='BLOCK'?'存在冲突 · 复核未完成':'复核未完成，请重试'
+  return graphRisk.value && graphRisk.value!=='PASS'?labels[graphRisk.value]:'待检查'
+})
 function locate(name:string){
   focusName.value=name
   document.getElementById('rx-item-'+lines.value.find(i=>i.drugName===name)?.drugId)?.scrollIntoView({block:'nearest'})
@@ -110,7 +94,7 @@ function editable(items:PrescriptionItemDTO[]){
   })
 }
 const dirty=computed(()=>!!order.value&&JSON.stringify(lines.value)!==JSON.stringify(editable(order.value.items)))
-const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'待核对',PASS:'AI 检查通过'}
+const labels={BLOCK:'存在冲突',WARNING:'需要调整',UNKNOWN:'待核对',PASS:'检查通过'}
 const fields=['route','dosage','frequency','duration','quantity'] as const
 const names={dosage:'单次用量',frequency:'频次',route:'途径',duration:'疗程',quantity:'总量'}
 const keys=new Map<string,string>()
@@ -134,10 +118,11 @@ async function run(action:()=>Promise<void>) {
 function choose(o?:PrescriptionDTO){
   usage.value=undefined
   decision.value=null
-  aiReview.value=undefined
+  graphRisk.value=undefined
   checkFailed.value=false
   if(o && o.encounterId!==id) throw Error('处方与就诊不匹配')
   candidates.value=[]
+  excludedCandidates.value=[]
   expanded.value=undefined
   focusName.value=""
   order.value=o
@@ -158,8 +143,8 @@ const summaryError=ref('')
 async function prefill(){
   try{
     const s=await rx.summary(id)
-    if(!s){summaryError.value='本次就诊无导诊摘要，请手动录入。';return}
     summaryError.value=''
+    if(!s)return
     const symptoms=s.symptoms.map(x=>x.trim()).filter(Boolean).join('、')
     if(!info.chiefComplaint)info.chiefComplaint=s.chiefComplaint.trim()
     if(!info.presentIllness&&symptoms)info.presentIllness=[symptoms,s.duration?.trim()].filter(Boolean).join('，')
@@ -167,21 +152,6 @@ async function prefill(){
     summaryError.value=e instanceof Error ? e.message : '导诊摘要读取失败，请手动录入'
   }
 }
-// Only virtual preview cases may keep unsent text across a tab refresh.
-const draftKey='rx:preview:clinical:'+id
-function restoreClinical(){
-  if(!training)return
-  try{
-    const saved=JSON.parse(sessionStorage.getItem(draftKey)||'{}')
-    for(const key of ['chiefComplaint','presentIllness','physicalExamination'] as const)
-      if(typeof saved?.[key]==='string')info[key]=saved[key]
-  }catch{ /* Storage may be disabled. */ }
-}
-watch(info,()=>{
-  if(!training)return
-  const {chiefComplaint,presentIllness,physicalExamination}=info
-  try{sessionStorage.setItem(draftKey,JSON.stringify({chiefComplaint,presentIllness,physicalExamination}))}catch{ /* session only */ }
-})
 function load(){
   return run(async()=>{
     if(!/^[1-9]\d{0,18}$/.test(id))throw Error('就诊编号无效')
@@ -193,7 +163,7 @@ function load(){
     patient.value=p;profile.value=h;dxList.value=dx;orders.value=all
     dxId.value=dx[0]?.diagnosisId??''
     choose(all.find(x=>x.status==='DRAFT')??all[0])
-    if(v.status==='IN_PROGRESS'){restoreClinical();await prefill()}
+    if(v.status==='IN_PROGRESS')await prefill()
     visit.value=v
   })
 }
@@ -205,46 +175,18 @@ function selectDx(value:string) {
   candidates.value=[]
   choose(orders.value.find(x=>x.diagnosisId===value && x.status==='DRAFT'))
 }
-const editDx=ref<number>()
-const manualOpen=ref(false)
-const suggestionsOpen=ref(true)
-const checkedDx=ref<number[]>([])
-const drafts=reactive<Record<number,{diagnosisName:string;diagnosisCode:string}>>({})
-function toggleDx(i:number,s:Suggestion){
-  if(checkedDx.value.includes(i)){
-    checkedDx.value=checkedDx.value.filter(x=>x!==i)
-    if(editDx.value===i)editDx.value=undefined
-    delete drafts[i]
-  }else{
-    drafts[i]={diagnosisName:s.diagnosisName,diagnosisCode:s.diagnosisCode||''}
-    checkedDx.value.push(i)
-  }
+function suggest(){
+  run(async()=>{
+    suggestions.value=await rx.suggest(info)
+    if(!suggestions.value.length)empty('暂无建议')
+  })
 }
-function renameDx(i:number,name:string){
-  const row=drafts[i]
-  row.diagnosisName=name
-  const original=suggestions.value[i]
-  row.diagnosisCode=name===original?.diagnosisName?original.diagnosisCode||'':directory.find(r=>r.slice(1).includes(name))?.[0]||''
-}
-watch(suggestions,()=>{checkedDx.value=[];editDx.value=undefined})
-// The standalone preview can supply a newer copy of the training directory.
-const directory=training?catalog:knownDiagnoses
-let autoCode=''
-watch(()=>diagnosis.diagnosisName,name=>{
-  const matches=directory.filter(row=>row.slice(1).includes(name))
-  const code=matches.length===1?matches[0][0]:''
-  if(code||diagnosis.diagnosisCode===autoCode)diagnosis.diagnosisCode=code
-  autoCode=code
-},{flush:'sync'})
-const manualStarted=computed(()=>!!(diagnosis.diagnosisCode||diagnosis.diagnosisName))
-function approve(){
-  const entries=checkedDx.value.map(i=>({...drafts[i]}))
-  if(manualStarted.value)entries.push({...diagnosis})
+function approve(entries:{diagnosisName:string;diagnosisCode:string}[]){
   if(entries.some(x=>!x.diagnosisCode||!x.diagnosisName)){error.value='请补全编码和名称';return}
   const fresh=entries.filter((x,i)=>!dxList.value.some(d=>dxKey(d)===dxKey(x))&&entries.findIndex(y=>dxKey(y)===dxKey(x))===i)
   if(!fresh.length){
     if(entries.length && entries.every(x=>dxList.value.some(d=>dxKey(d)===dxKey(x)))){
-      suggestionsOpen.value=false;checkedDx.value=[];manualOpen.value=false
+      diagnosisEditor.value?.reset()
     }else error.value='没有新增诊断'
     return
   }
@@ -258,11 +200,7 @@ function approve(){
       added.push(dx)
     }
     selectDx(added[0].diagnosisId)
-    suggestionsOpen.value=false
-    checkedDx.value=[]
-    editDx.value=undefined
-    manualOpen.value=false
-    diagnosis.diagnosisCode='';diagnosis.diagnosisName=''
+    diagnosisEditor.value?.reset()
   })
 }
 const selectedDrugs=ref<string[]>([])
@@ -285,7 +223,6 @@ async function manualDraft(){
 }
 const phase=ref('')
 const usage=ref<import('../api/rx').Usage>()
-const aiReview=ref<AiReview>()
 function suggestionsFor(row:PrescriptionItemDTO,field:string){
   const reference=usage.value&&row.drugId===order.value?.items[0]?.drugId?usage.value:undefined
   const common:Record<string,string[]>={
@@ -314,35 +251,9 @@ function focusClinical(){
   field?.focus()
   error.value='请先补充'+(info.chiefComplaint.trim()?'现病史':'主诉')
 }
-function distinctSuggestions(rows:Suggestion[]){
-  const unique=new Map<string,Suggestion>()
-  for(const row of rows){
-    const key=row.diagnosisName.replace(/\s/g,'')
-    const previous=unique.get(key)
-    const known=directory.find(d=>d.slice(1).includes(key))?.[0]
-    if(!previous || row.diagnosisCode===known)unique.set(key,row)
-    else if(previous.diagnosisCode!==row.diagnosisCode && previous.diagnosisCode!==known)
-      unique.set(key,{...previous,diagnosisCode:'',reason:'候选编码不一致，请编辑核对。'+previous.reason})
-  }
-  return [...unique.values()]
-}
-const symptomOptions=computed(()=>{
-  if(!training||!error.value.includes('未找到可核实')||!dxId.value)return []
-  return directory.filter(([code,name,...aliases])=>code.startsWith('R') && name!==dxName.value &&
-    [name,...aliases].some(term=>term&&info.chiefComplaint.includes(term)&&
-      !['无','否认','未见','没有','不伴'].some(n=>info.chiefComplaint.includes(n+term))))
-})
-async function symptomRank(code:string,name:string){
-  const prior=dxList.value.find(d=>d.diagnosisCode===code&&d.diagnosisName===name)
-  if(!window.confirm('保留原诊断，'+(prior?'切换至':'新增确认')+name+'（'+code+'）作为本张处方的主诊断，按症状推荐？'))return
-  const body={encounterId:id,diagnosisCode:code,diagnosisName:name,confirmed:true as const}
-  const dx=prior??await once(body,key=>rx.confirmDiagnosis(body,key))
-  if(!prior)dxList.value.unshift(dx)
-  selectDx(dx.diagnosisId)
-  if(!order.value)await rank()
-}
 const ready=computed(()=>!!(dxId.value&&info.chiefComplaint.trim()&&info.presentIllness.trim()))
-watch([info,dxId],()=>{candidates.value=[];excludedCandidates.value=[];decision.value=null;error.value='';check.value=undefined;aiReview.value=undefined},{deep:true})
+watch([info,dxId],()=>{candidates.value=[];excludedCandidates.value=[];decision.value=null;error.value=''}, {deep:true})
+watch([info,dxId,lines],()=>{check.value=undefined;checkFailed.value=false},{deep:true,flush:'sync'})
 async function rank(){
   if(dirty.value&&!windowConfirm())return
   phase.value='推荐中…'
@@ -385,7 +296,7 @@ function review(){
   run(async()=>{
     let current=order.value!
     check.value=undefined
-    aiReview.value=undefined
+    graphRisk.value=undefined
     checkFailed.value=false
     if(!lines.value.length)throw Error('请至少保留一个药品条目')
     for(const line of lines.value){
@@ -397,35 +308,36 @@ function review(){
         throw Error('「'+line.drugName+'」的总量须大于 0，可直接输入整数或最多三位小数')
       }
     }
+    // A risk check refers to the current prescription, not an earlier recommendation list.
+    candidates.value=[]
+    excludedCandidates.value=[]
     checking.value=true
     try{
       if(dirty.value){
         current=await rx.edit(current.prescriptionId,current.version,lines.value)
         replace(current)
       }
-      aiReview.value=await rx.aiReview(current.prescriptionId,current.version,info)
-      check.value={risk:aiReview.value.decision,findings:aiReview.value.findings.map(x=>x.drugs.join('、')+'：'+x.reason)}
-      refresh.value++
+      check.value=await rx.aiReview(current.prescriptionId,current.version,info)
     }catch(e){checkFailed.value=true;throw e}
     finally{checking.value=false}
   })
 }
 // Findings with a matched prescription drug are explained alongside the graph;
 // keep unmatched findings here so that no warning is lost.
-const unmatchedFindings=computed(()=>aiReview.value?.findings
+const unmatchedFindings=computed(()=>check.value?.modelReview?.findings
   .filter(f=>!f.drugs.some(name=>lines.value.some(line=>line.drugName===name)))
   .map(f=>[f.drugs.join('、'),f.reason].filter(Boolean).join('：'))??[])
 const incomplete=computed(()=>!lines.value.length||lines.value.some(i=>!validQuantity(i.quantity)||[i.dosage,i.frequency,i.route,i.duration].some(v=>!v?.trim()||v.includes('待医生核定'))))
 function save(){
   const o=order.value
-  if(!o||incomplete.value||dirty.value||check.value?.risk!=='PASS'||!window.confirm('确认提交处方 '+o.prescriptionId+' 的第 '+o.version+' 版？'))return
+  if(!o||incomplete.value||dirty.value||checkedRisk.value!=='PASS'||!window.confirm('确认提交处方 '+o.prescriptionId+' 的第 '+o.version+' 版？'))return
   run(async()=>replace(await once(['save',o.prescriptionId,o.version],key=>rx.save(o.prescriptionId,o.version,key))))
 }
 </script>
 
 <template>
 <div class="rx48">
-  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1><template v-if="training"><button class="next-case" :disabled="busy" @click="newCase">＋ 新病例</button></template></div></header>
+  <header><div><svg class="cross" viewBox="0 0 36 36" aria-hidden="true"><path d="M13 12V8h10v4M8 12h20v16H8zM14 20h8m-4-4v8" fill="none" stroke="white" stroke-width="2"/></svg><strong>智慧云脑诊疗平台</strong><h1>处方助手</h1></div></header>
   <main>
     <div v-if="error" role="alert" class="notice">{{error}} <button v-if="!visit" @click="load">重试</button></div>
     <div v-if="!visit && busy" class="card">正在读取就诊资料…</div>
@@ -441,7 +353,7 @@ function save(){
       <div class="columns">
         <section class="card">
           <h2 class="clinical-title">临床信息</h2>
-          <p class="past">既往史　{{profile?.pastHistory||'待核对'}}</p>
+          <p class="past"><strong>既往史</strong><span>{{profile?.pastHistory||'待核对'}}</span></p>
           <template v-if="active">
             <p v-if="summaryError" role="alert">{{summaryError}}</p>
             <RecordHistory :patient="visit.patientId" :encounter="id" @cite="text=>{info.treatmentHistory=text;suggestions=[]}"/>
@@ -449,30 +361,8 @@ function save(){
             <label>主诉<input ref="complaintField" v-model.trim="info.chiefComplaint" @input="suggestions=[]"></label>
             <label>现病史<textarea ref="illnessField" v-model.trim="info.presentIllness" @input="suggestions=[]"></textarea></label>
             <label>体格检查<input v-model.trim="info.physicalExamination" @input="suggestions=[]"></label>
-            <button class="assist" :disabled="!info.chiefComplaint||!info.presentIllness" @click="run(async()=>{suggestions=distinctSuggestions(await rx.suggest(info));suggestionsOpen=true;if(!suggestions.length) empty('暂无建议')})">AI 辅助诊断</button>
-            <button v-if="suggestions.length" type="button" class="manual-title suggestion-toggle" :aria-expanded="suggestionsOpen" @click="suggestionsOpen=!suggestionsOpen">{{suggestionsOpen?'收起诊断建议':'查看诊断建议'}}</button>
-            <div v-for="(s,i) in (suggestionsOpen?suggestions:[])" :key="i" class="dx-pick">
-              <div class="dx-top">
-                <label><input type="checkbox" :checked="checkedDx.includes(i)" @change="toggleDx(i,s)">
-                  <b>{{checkedDx.includes(i)?drafts[i].diagnosisName:s.diagnosisName}}
-                    <small class="dx-code">{{checkedDx.includes(i)?drafts[i].diagnosisCode:s.diagnosisCode}}</small>
-                  </b>
-                </label>
-                <button type="button" v-if="checkedDx.includes(i)" :aria-expanded="editDx===i" @click="editDx=editDx===i?undefined:i">{{editDx===i?'收起':'编辑'}}</button>
-              </div>
-              <div>{{s.reason}}</div>
-              <div v-if="editDx===i&&checkedDx.includes(i)" class="dx-fields">
-                <label>诊断名称<input list="dx-names" :value="drafts[i].diagnosisName" @change="renameDx(i,($event.target as HTMLInputElement).value.trim())"></label>
-                <label class="dx-code">诊断编码<input v-model.trim="drafts[i].diagnosisCode"></label>
-              </div>
-            </div>
-            <button type="button" class="manual-title" :aria-expanded="manualOpen" @click="manualOpen=!manualOpen">{{manualOpen?'收起':manualStarted?'编辑 · '+diagnosis.diagnosisName+' '+diagnosis.diagnosisCode:'＋ 添加诊断'}}</button>
-            <div v-show="manualOpen" class="dx-fields">
-              <label>诊断名称<input list="dx-names" v-model.trim="diagnosis.diagnosisName"></label>
-              <datalist id="dx-names"><option v-for="row in directory" :key="row[0]" :value="row[1]"/></datalist>
-              <label class="dx-code">诊断编码<input v-model.trim="diagnosis.diagnosisCode"></label>
-            </div>
-            <button class="primary approve" :disabled="!checkedDx.length&&!manualStarted" @click="approve">确认诊断</button>
+            <DiagnosisEditor ref="diagnosisEditor" :suggestions="suggestions"
+              :ready="!!(info.chiefComplaint && info.presentIllness)" @suggest="suggest" @approve="approve"/>
           </template>
           <div class="confirmed-group"><h2 class="confirmed-heading">已确认诊断</h2>
           <p v-if="!dxList.length">暂无诊断</p>
@@ -507,34 +397,13 @@ function save(){
           <div v-for="(c,i) in candidates" :key="c.drug.drugId" class="hint recommendation-card">
             <div class="drug-pick"><label><input type="checkbox" v-model="selectedDrugs" :value="c.drug.drugId">{{i+1}}　{{c.drug.name}}</label>
             <button @click="rejectDrug(c.drug.drugId)">驳回</button></div><div>{{c.reason}}</div>
-            <details v-if="c.paths?.some(p=>p.risk==='PASS' && p.reason!=='成分关系')" class="evidence-details">
-              <summary>查看检索依据</summary>
-              <div class="evidence-path">
-                <div class="evidence-nodes"><template v-for="(node,n) in recommendationNodes(c)" :key="n"><span v-if="n" class="evidence-arrow">→</span><span class="evidence-node">{{node}}</span></template></div>
-                <details><summary>查看资料来源</summary><div v-for="(path,index) in c.paths.filter(p=>p.risk==='PASS')" :key="index"><small>{{path.reason}} <span v-if="path.source">（{{path.source}}）</span></small></div></details>
-              </div>
-            </details>
           </div>
           <p v-if="candidates.length" class="pick-note">{{selectedDrugs.length?'建议用药清单 · 已选 '+selectedDrugs.length+' 种':'建议用药清单 · 请至少选择一种药品'}}</p>
-          <details v-if="excludedCandidates.length" class="hint">
-            <summary>查看与过敏史有关的候选药品</summary>
-            <div v-for="candidate in excludedCandidates" :key="candidate.drug.drugId">
-              <b>{{candidate.drug.name}}</b>
-              <div v-for="(path,index) in candidate.paths" :key="index" class="evidence-path">
-                <div class="evidence-nodes"><template v-for="(node,n) in evidenceNodes(path)" :key="n"><span v-if="n" class="evidence-arrow">→</span><span class="evidence-node risk">{{node}}</span></template></div>
-                <small>{{path.reason}} <span v-if="path.source">（{{path.source}}）</span></small>
-              </div>
-            </div>
-          </details>
           </div>
           <div v-if="decision&&!dirty" class="hint"><b>方案依据　</b>{{decision.assessment}}<template v-if="decision.reviewPoints"><br><b>注意事项　</b>{{decision.reviewPoints}}</template></div>
           <div v-if="!order&&!candidates.length" class="sheet">
             <table><thead><tr><th>序号</th><th>药品与规格</th><th>用法用量</th><th>总量</th></tr></thead></table>
-            <div v-if="symptomOptions.length" class="empty-rx">
-              <p>可保留原诊断，确认主诉中的症状后按症状推荐</p>
-              <button v-for="row in symptomOptions" :key="row[0]" @click="run(()=>symptomRank(row[0],row[1]))">按{{row[1]}}推荐</button>
-            </div>
-            <p v-else class="empty-rx">{{!dxId?'等待医生确认诊断':ready?'可根据已确认诊断推荐药品':'请补充主诉和现病史'}}</p>
+            <p class="empty-rx">{{!dxId?'等待医生确认诊断':ready?'可根据已确认诊断推荐药品':'请补充主诉和现病史'}}</p>
           </div>
           <template v-if="order">
             <div class="sheet">
@@ -571,67 +440,42 @@ function save(){
               </table>
               <p v-if="!lines.length">暂无药品</p>
             </div>
-            <p class="pick-note" v-if="training&&decision&&!dirty">AI 用法建议</p>
-            <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{training&&incomplete?'用量待核定':totals}}</b></div>
+            <div class="totals"><span>合计 <strong>{{lines.length}}</strong> 种药品</span><b>{{totals}}</b></div>
             <p v-if="order.confirmedAt">确认时间　{{new Date(order.confirmedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p>
           </template>
           </div>
           <footer v-if="editing">
-              <div v-if="!check" class="pending"><b>用药审核</b><span>{{dirty?'已修改，待复查':graphRisk==='PASS'?'初筛未发现风险':graphRisk?labels[graphRisk]:'待检查'}}</span></div>
-              <div v-else class="notice" :class="{pass:check.risk==='PASS'}" role="status">
-                <strong>{{labels[check.risk]}}</strong><span v-if="check.findings.length"> · {{check.findings.length}} 项需核对</span>
+              <div v-if="!checkedRisk" class="pending"><b>用药审核</b><span>{{pendingLabel}}</span></div>
+              <div v-else class="notice" :class="{pass:checkedRisk==='PASS'}" role="status">
+                <strong>{{labels[checkedRisk]}}</strong>
+                <span v-if="checkedRisk==='BLOCK' && check?.modelReview===null"> · 复核未完成</span>
                 <div v-for="note in unmatchedFindings" :key="note">{{note}}</div>
               </div>
               <div class="actions end">
                 <button @click="review">{{dirty?'保存修改并复查':'检查用药风险'}}</button>
-                <button class="primary" :disabled="incomplete||dirty||check?.risk!=='PASS'" @click="save">{{incomplete?'请先核定用法用量':'确认保存处方'}}</button>
+                <button class="primary" :disabled="incomplete||dirty||checkedRisk!=='PASS'" @click="save">{{incomplete?'请先核定用法用量':'确认保存处方'}}</button>
               </div>
           </footer>
         </section>
       </div>
-      <section v-if="order&&patient&&(checking||checkFailed)" class="card before-graph" role="status">
-        <h2>用药关系图</h2><p>{{checking?'正在检查用药风险…':'用药风险检查未完成，请重试。'}}</p>
-      </section>
-      <RiskGraph v-if="order&&patient" v-show="!checking&&!checkFailed" ref="graph" :order="order" :patient="patient.name" :lines="lines" :ai-review="!dirty?aiReview:undefined"
-        :dirty="dirty" :refresh="refresh" :diagnosis="dxList.find(d=>d.diagnosisId===order?.diagnosisId)?.diagnosisName||'本次诊断'"
+      <RetrievalGraph v-if="patient && (candidates.some(c=>c.reason!=='医生添加') || excludedCandidates.length)" :diagnosis="dxName || '已确认诊断'" :items="candidates" :excluded="excludedCandidates"/>
+      <GraphPanel v-else-if="order&&patient&&checking" label="调整用药关系图高度">
+        <h2>用药关系图</h2><p role="status">正在检查用药风险…</p>
+      </GraphPanel>
+      <RiskGraph v-else-if="order&&patient" ref="graph" :order="order" :patient="patient.name" :lines="lines" :review="!dirty?check:undefined"
+        :dirty="dirty" :diagnosis="dxList.find(d=>d.diagnosisId===order?.diagnosisId)?.diagnosisName||'本次诊断'"
         @locate="locate" @summary="graphRisk=$event"/>
-      <section v-else-if="patient" class="card before-graph">
+      <GraphPanel v-else-if="patient" label="调整用药关系图高度">
         <h2>用药关系图</h2>
-        <div class="case-flow">
-          <strong>{{patient.name}}</strong><div class="history-branches">
-          <div><i>既往史</i><strong>{{profile?.pastHistory||'待核对'}}</strong></div>
-          <div><i>过敏史</i><strong>{{profile?.allergies?.join('、')|| (profile?.allergies?'无':'待核对')}}</strong>
-          </div><div><i>当前用药</i><strong>{{profile?.currentMedications?.join('、')|| (profile?.currentMedications?'无':'待核对')}}</strong></div></div>
+        <div class="case-flow history-branches">
+          <strong>{{patient.name}}</strong>
+          <div><i>过敏史</i><strong :class="{'allergy-hit':profile?.allergies?.length}">{{profile?.allergies?.join('、')|| (profile?.allergies?'无':'待核对')}}</strong></div>
+          <div><i>当前用药</i><strong>{{profile?.currentMedications?.join('、')|| (profile?.currentMedications?'无':'待核对')}}</strong></div>
+          <div class="past-branch"><i>既往史</i><span>{{profile?.pastHistory||'待核对'}}</span></div>
         </div>
-        <div class="case-flow" v-if="dxName"><strong>{{dxName}}</strong><i>候选药品</i><strong v-for="c in candidates" :key="c.drug.drugId">{{c.drug.name}}</strong><span v-if="!candidates.length">待推荐</span></div>
-      </section>
+        <div class="case-flow" v-if="dxName"><strong>{{dxName}}</strong><i>待选药品</i><strong v-for="c in candidates" :key="c.drug.drugId">{{c.drug.name}}</strong><span v-if="!candidates.length">待推荐</span></div>
+      </GraphPanel>
     </fieldset>
   </main>
-  <div v-if="casePickerOpen" class="case-picker-mask" @click.self="casePickerOpen=false">
-    <section class="case-picker" role="dialog" aria-modal="true" aria-labelledby="case-picker-title">
-      <div class="case-picker-titlebar">
-        <h2 id="case-picker-title">选择病例</h2>
-        <button type="button" class="case-picker-close" @click="casePickerOpen=false">关闭</button>
-      </div>
-      <p class="case-picker-lead">选一个病例开始演示。</p>
-      <div class="case-picker-list">
-        <button v-for="option in demoCases" :key="option.id" type="button" class="case-option" @click="openCase(option)">
-          <strong>{{option.title}}</strong>
-          <span>{{option.id==='new'?'新病例':'就诊编号 '+option.id}}</span>
-          <small>{{option.description}}</small>
-        </button>
-      </div>
-    </section>
-  </div>
 </div>
 </template>
-
-<style scoped>
-.dx-top{display:flex;align-items:center;justify-content:space-between}
-.dx-top button{background:transparent;border:0;color:#1762bf;padding:2px 6px;min-height:0}
-.dx-pick .dx-fields{margin-top:8px}
-.rx48 .columns>.card:first-child .dx-pick .dx-fields label{display:block;white-space:nowrap}
-.dx-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(100px,1fr);gap:12px}
-.dx-fields label{min-width:0}
-.dx-code,.dx-code input{color:#59708b;font-weight:400}
-</style>

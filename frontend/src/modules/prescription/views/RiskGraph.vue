@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import {computed,ref,watch,nextTick,onUnmounted} from 'vue'
 import {layout,route,type Vertex,type Point} from './riskLayout'
-import {rx,type Trace,type AiReview} from '../api/rx'
+import {rx,type Trace,type ReviewOutcome} from '../api/rx'
 import type {PrescriptionDTO,PrescriptionItemDTO} from '../../../types/shared'
-import {showEvidencePath} from './evidenceDisplay'
+import {displayRisk,reviewPaths} from './evidenceDisplay'
 
-const props=defineProps<{order:PrescriptionDTO;patient:string;diagnosis:string;dirty:boolean;lines:PrescriptionItemDTO[];refresh:number;aiReview?:AiReview}>()
+const props=defineProps<{order:PrescriptionDTO;patient:string;diagnosis:string;dirty:boolean;lines:PrescriptionItemDTO[];review?:ReviewOutcome}>()
 const emit=defineEmits<{locate:[name:string];summary:[risk:Trace['risk']|undefined]}>()
 const trace=ref<Trace>(), failure=ref(false), folded=ref(false)
 const labels={PASS:'已核对',UNKNOWN:'待核对',BLOCK:'拦截',WARNING:'警告'}
-watch(()=>[props.order.prescriptionId,props.order.version,props.dirty,props.refresh],async(_,__,onCleanup)=>{
+watch(()=>[props.order.prescriptionId,props.order.version,props.dirty],async(_,__,onCleanup)=>{
   let valid=true
   onCleanup(()=>{valid=false})
   emit('summary',undefined)
@@ -25,32 +25,13 @@ watch(()=>[props.order.prescriptionId,props.order.version,props.dirty,props.refr
 
 const risksOnly=ref(false),selected=ref('')
 const positions=ref<Record<string,Point>>({})
-const paths=computed<ReadonlyArray<Trace['paths'][number]>>(()=>{
-  const rule=(trace.value?.paths??[]).filter(showEvidencePath)
-  const reviewed=rule
-  if(props.aiReview?.decision!=='WARNING' && props.aiReview?.decision!=='BLOCK')return reviewed
-  const severity=props.aiReview.decision
-  const ai=props.aiReview.findings.flatMap(f=>{
-    const drugs=f.drugs.filter(name=>props.lines.some(x=>x.drugName===name))
-    if(!drugs.length)return []
-    return [{risk:severity,nodes:drugs.length>1?[drugs[0],'AI审核',drugs[1]]:[drugs[0],'AI审核',f.reason],
-      reason:f.reason,source:'AI 复核'}]
-  })
-  return [...reviewed,...ai]
-})
-const warnings=computed(()=>paths.value.filter(p=>p.risk!=='PASS'))
-const overallRisk=computed(()=>{
-  if(props.aiReview?.decision==='PASS')return 'PASS' as const
-  if(props.aiReview?.decision==='WARNING')return 'WARNING' as const
-  if(props.aiReview?.decision==='BLOCK')return 'BLOCK' as const
-  if(props.aiReview?.decision==='UNKNOWN')return 'UNKNOWN' as const
-  if(warnings.value.some(p=>p.risk==='BLOCK'))return 'BLOCK' as const
-  if(warnings.value.some(p=>p.risk==='UNKNOWN'))return 'UNKNOWN' as const
-  if(warnings.value.some(p=>p.risk==='WARNING'))return 'WARNING' as const
-  return undefined
-})
-watch(overallRisk,risk=>emit('summary',risk),{immediate:true})
 const drugs=computed(()=>props.lines.map(i=>i.drugName))
+const paths=computed(()=>reviewPaths(trace.value,props.review,drugs.value))
+const warnings=computed(()=>paths.value.filter(p=>p.risk!=='PASS'))
+const overallRisk=computed(()=>displayRisk(trace.value,props.review))
+watch(overallRisk,risk=>emit('summary',risk),{immediate:true})
+const fallbackBlock=computed(()=>props.review?.decision==='BLOCK' &&
+  props.review.modelReview?.decision!=='BLOCK' && !warnings.value.some(p=>p.risk==='BLOCK'))
 const windowHeight=ref(window.innerHeight)
 const customHeight=ref<number>()
 const defaultHeight=computed(()=>windowHeight.value<=760?128:Math.min(190,Math.round(windowHeight.value*.19)))
@@ -60,6 +41,7 @@ function resizeWindow(){windowHeight.value=window.innerHeight}
 window.addEventListener('resize',resizeWindow)
 onUnmounted(()=>window.removeEventListener('resize',resizeWindow))
 function resize(value:number){
+  folded.value=false
   customHeight.value=Math.max(100,Math.min(maximum.value,Math.round(value)))
 }
 let grip:{id:number;y:number;height:number}|undefined
@@ -71,6 +53,16 @@ function startResize(e:PointerEvent){
 function resizePanel(e:PointerEvent){
   if(grip?.id===e.pointerId)resize(grip.height+grip.y-e.clientY)
 }
+function nodeLines({text,drug}:Vertex){
+  if(text.length<=9)return [text]
+  const split=drug ? text.indexOf('·') : -1
+  if(split>0 && split<=9 && split<text.length-1){
+    const product=text.slice(split+1)
+    return [text.slice(0,split),product.length>10?product.slice(0,9)+'…':product]
+  }
+  return [text.slice(0,8)+'…']
+}
+
 // The viewBox and canvas grow together. Only node centres move apart.
 const scale=computed(()=>defaultHeight.value/160)
 const graph=computed(()=>{
@@ -78,7 +70,7 @@ const graph=computed(()=>{
   const data=layout(visible,props.patient,props.diagnosis,drugs.value)
   const height=Math.max(data.height,panelHeight.value/scale.value)
   for(const n of data.nodes)n.y=20+(n.y-20)*(height-40)/(data.height-40)
-  return {...data,height}
+  return {...data,height,nodes:data.nodes.map(n=>({...n,lines:nodeLines(n)}))}
 })
 watch(()=>graph.value.height,(height,old)=>{
   for(const point of Object.values(positions.value))point.y=18+(point.y-18)*(height-36)/(old-36)
@@ -105,7 +97,7 @@ function pick(name:string){
 }
 function reveal(name:string){
   const v=graph.value.nodes.find(n=>n.drug&&n.text===name)
-  if(v)plot.value?.querySelectorAll('g.vertex')[graph.value.nodes.indexOf(v)]?.scrollIntoView({block:'nearest',inline:'nearest'})
+  if(v)plot.value?.querySelectorAll('g.vertex')[graph.value.nodes.indexOf(v)]?.scrollIntoView({block:'nearest',inline:'center'})
 }
 defineExpose({pick})
 function choose(v:Vertex){
@@ -138,7 +130,7 @@ function up(event:PointerEvent){
 }
 const colors={PASS:'#829bb8',BLOCK:'#db544a',UNKNOWN:'#cd8b23',WARNING:'#cd8b23'}
 const findings=computed(()=>{
-  const groups:{risk:Trace['risk'];drug:string;entries:{source:string;reason:string}[]}[]=[]
+  const groups:{risk:Trace['risk'];drug:string;names:string[];entries:{source:string;reason:string}[]}[]=[]
   for(const path of warnings.value){
     const names=path.nodes.filter(node=>props.lines.some(line=>line.drugName===node))
     const drug=names.join('、') || path.nodes[0]
@@ -151,14 +143,14 @@ const findings=computed(()=>{
       path.source==='健康资料'?'资料核对':'规则检查'
     const entry={source,reason:path.reason}
     if(existing && entry.source==='AI 审核')existing.entries.push(entry)
-    else groups.push({risk:path.risk,drug,entries:[entry]})
+    else groups.push({risk:path.risk,drug,names,entries:[entry]})
   }
   return groups
 })
 </script>
 <template>
-<section class="card risk-graph">
-  <div v-if="!folded&&graph.nodes.length" class="resize-bar" role="separator" tabindex="0"
+<section class="card risk-graph" :style="{ '--empty-height':customHeight && !folded ? panelHeight+'px' : undefined }" >
+  <div class="resize-bar" role="separator" tabindex="0"
        aria-label="调整用药关系图高度" aria-orientation="horizontal" :aria-valuenow="panelHeight" :aria-valuemin="100" :aria-valuemax="maximum"
        title="上下拖动调整高度，双击恢复默认高度"
        @pointerdown.prevent="startResize" @pointermove="resizePanel" @lostpointercapture="grip=undefined"
@@ -166,7 +158,7 @@ const findings=computed(()=>{
        @keydown.home.prevent="customHeight=undefined"></div>
   <div class="graph-head">
     <h2>用药关系图</h2>
-    <span v-if="trace" :class="overallRisk">{{findings.length?findings.length+' 项待核对':aiReview?.decision==='PASS'?'AI 检查通过':aiReview?.decision==='UNKNOWN'?'待核对':'关系展示'}}</span>
+    <span v-if="trace||review" :class="overallRisk">{{findings.length?findings.length+' 项待核对':overallRisk==='PASS'?'检查通过':overallRisk?labels[overallRisk]:'关系展示'}}</span>
     <div class="controls">
       <template v-if="paths.length && !folded">
         <div class="switch">
@@ -179,14 +171,19 @@ const findings=computed(()=>{
     </div>
   </div>
   <template v-if="!folded">
+    <p v-if="failure">暂时无法读取本地依据，请重新检查。</p>
+    <div v-if="fallbackBlock" class="explain">
+      <span v-for="(finding,i) in review?.findings" :key="i">
+        <b class="BLOCK">拦截</b>{{finding.drugs.join('、')}} · {{finding.reason}}
+      </span>
+    </div>
     <p v-if="dirty">处方已修改，保存并复查后更新关系图。</p>
-    <p v-else-if="failure">暂时无法读取关系，请重新检查。</p>
-    <p v-else-if="!paths.length">{{trace?'暂无关联记录':'正在读取审核依据…'}}</p>
-    <div v-else-if="!graph.nodes.length" class="explain">
-      <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b><strong class="finding-drug">{{p.drug}}</strong><span v-for="entry in p.entries" :key="entry.source+entry.reason"> · {{entry.source}}：{{entry.reason}}</span></span>
+    <p v-else-if="!paths.length && !failure && !fallbackBlock">{{trace?'暂无关联记录':'正在读取审核依据…'}}</p>
+    <div v-else-if="paths.length && !graph.nodes.length" class="explain">
+      <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b><button class="finding-drug" v-for="name in p.names" :key="name" :title="name" :aria-pressed="selected===name" @click="pick(name);emit('locate',name)">{{name.split('·')[0]}}</button><strong v-if="!p.names.length">{{p.drug}}</strong><span v-for="entry in p.entries" :key="entry.source+entry.reason"><span class="source-label">{{entry.source}}</span>：{{entry.reason}}</span></span>
       <span v-if="!findings.length">暂无待核对项</span>
     </div>
-    <template v-else>
+    <template v-else-if="paths.length">
       <div ref="plot" class="plot" :style="{height:panelHeight+'px'}">
         <svg :viewBox="'0 0 1260 '+graph.height" :style="{height:graph.height*scale+'px',width:1260*scale+'px'}" aria-label="用药关系图" @click.self="selected=''">
           <defs>
@@ -209,13 +206,14 @@ const findings=computed(()=>{
               :tabindex="n.drug?0:undefined" @pointerdown="down($event,n,n.id,n)" @pointermove="move" @pointerup="up" @lostpointercapture="drag=undefined"
               @keydown.enter="choose(n)" @keydown.space.prevent="choose(n)">
             <title>{{n.text}}</title>
-            <rect class="node" x="-74" y="-16" width="148" height="32" rx="9"/>
-            <text>{{n.text.length>9?n.text.slice(0,8)+'…':n.text}}</text>
+            <rect class="node" x="-74" :y="n.lines.length>1?-18:-16" width="148" :height="n.lines.length>1?36:32" rx="9"/>
+            <text v-for="(line,i) in n.lines" :key="i" :y="n.lines.length===1?0:i?8:-8"
+                  :class="{'drug-title':n.lines.length>1 && !i,'drug-product':i===1}">{{line}}</text>
           </g>
         </svg>
       </div>
       <div v-if="findings.length" class="explain">
-        <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b><strong class="finding-drug">{{p.drug}}</strong><span v-for="entry in p.entries" :key="entry.source+entry.reason"> · {{entry.source}}：{{entry.reason}}</span></span>
+        <span v-for="(p,i) in findings" :key="i"><b :class="p.risk">{{labels[p.risk]}}</b><button class="finding-drug" v-for="name in p.names" :key="name" :title="name" :aria-pressed="selected===name" @click="pick(name);emit('locate',name)">{{name.split('·')[0]}}</button><strong v-if="!p.names.length">{{p.drug}}</strong><span v-for="entry in p.entries" :key="entry.source+entry.reason"><span class="source-label">{{entry.source}}</span>：{{entry.reason}}</span></span>
       </div>
     </template>
   </template>
@@ -234,6 +232,7 @@ const findings=computed(()=>{
 .resize-bar{position:absolute;inset:-6px 0 auto;height:13px;cursor:ns-resize;touch-action:none;user-select:none;display:grid;place-items:center;z-index:1}
 .resize-bar::after{content:'';width:56px;height:4px;border-radius:4px;background:#a7bed8}
 .resize-bar:hover::after,.resize-bar:focus-visible::after,.resize-bar:active::after{background:#377deb}
+.risk-graph>p,.risk-graph>.graph-head+.explain{height:var(--empty-height,auto);max-height:var(--empty-height,84px);overflow:auto}
 .plot{overflow:auto}
 svg{display:block;margin:auto;user-select:none}
 .edge-label,.vertex{cursor:grab;touch-action:none}
@@ -246,11 +245,15 @@ svg{display:block;margin:auto;user-select:none}
 .warn rect{fill:#fff4d4;stroke:#edb649}
 .block rect{fill:#ffebe9;stroke:#e36b61}
 text{font:600 16px 'Microsoft YaHei',sans-serif;text-anchor:middle;dominant-baseline:central;fill:#164674}
+.drug-title{font-size:15px}
+.drug-product{font-size:13px;font-weight:500}
 .relation{font-weight:500;font-size:14px;fill:#42658a}
 .block text{fill:#b1322a}
 .explain{display:flex;gap:6px 24px;max-height:52px;overflow:auto;border-top:1px solid #edf1f7;padding-top:4px;font-size:13px;color:#385673}
 .explain b{margin-right:7px}
-.finding-drug{color:#174d84}
+.explain .finding-drug{font-size:13px;color:#174d84;padding:2px 6px;margin-right:4px;background:#edf5ff}.explain .finding-drug[aria-pressed=true]{background:#174d84;color:white}.explain{max-height:84px;flex-direction:column;gap:4px;flex-shrink:0}
 .BLOCK{color:#b53630}.UNKNOWN,.WARNING{color:#975500}.PASS{color:#087858}
 @media(max-width:850px){.rx48 .risk-graph{margin-top:12px}}
+.source-label{white-space:nowrap;font-weight:600}
+.source-label::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#42658a;margin:0 9px;vertical-align:middle}
 </style>
