@@ -51,7 +51,7 @@ public record Workspace(RecordAccess access,RecordMapper db,WorkspaceMapper stor
         var actor=access.doctor(v);
         require(key!=null && !key.isBlank(),"缺少幂等键");
         String token=hash(List.of(access.user().userId(),key));
-        return access.encounters().getObject().withWriteLock(v,locked->tx.execute(status->{
+        return access.withWriteLock(v,locked->tx.execute(status->{
             allow(actor.doctorId().equals(locked.doctorId()) && actor.patientId().equals(locked.patientId())
                     && locked.encounterId()==v);
             return store.once(token,hash(List.of(v,request.getClass().getName(),request)),type,()->work.apply(active(v)));

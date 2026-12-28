@@ -129,6 +129,14 @@ class RecordIntegrationTest {
         assertThat(demo.complete(601L,key)).isEqualTo(result);
         assertThat(encounters.getEncounter(601L).status()).isEqualTo(EncounterStatus.COMPLETED);
         assertThat(queries.listArchived(101L)).hasSize(1);
+
+        when(patients.getPatient(101L)).thenThrow(
+                com.neuedu.cloudhospital.common.exception.BizException.forbidden("接诊已结束"));
+        var archived=call(get(VISIT+"/working-copy"),200).at("/data/formal/summary");
+        assertThat(archived.path("status").asText()).isEqualTo("ARCHIVED");
+        assertThat(archived.path("encounterId").asLong()).isEqualTo(601L);
+        assertThat(call(get(ROOT+"/health-profiles/101"),403).path("code").asInt()).isEqualTo(20003);
+        assertThat(call(get(ROOT).param("patientId","101"),403).path("code").asInt()).isEqualTo(20003);
     }
 
     /** 没有处方也能归档，但仍需排除未处理的处方草稿，并核对患者本人权限。 */

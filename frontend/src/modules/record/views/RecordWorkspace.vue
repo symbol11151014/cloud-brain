@@ -152,6 +152,25 @@ function selectRecord(row?: S['MedicalRecordSummaryDTO']) {
   else preview.value = undefined
 }
 
+// 接诊结束后，医生只能回看本次归档，不再依赖患者全量档案权限。
+function showCompleted(e: S['EncounterDTO'], archived: S['RecordResult']) {
+  const s = archived.summary
+  if (s.status !== 'ARCHIVED' || s.encounterId !== e.encounterId ||
+      s.patientId !== e.patientId || s.doctorId !== e.doctorId ||
+      archived.clinicalInfo.encounterId !== e.encounterId) {
+    throw new Error('归档病历与本次就诊不符，已停止展示。')
+  }
+  profile.value = digest.value = preview.value = source.value = incoming.value = undefined
+  matches.value = []
+  searchDone.value = false
+  history.value = [s]
+  apply(archived)
+  dx.value = archived.diagnoses
+  rx.value = archived.prescriptions
+  visit.value = e
+  synced.value = snapshot()
+}
+
 // 患者进入自己的病历列表。医生有病历就恢复原稿，没有才尝试预填导诊主诉。
 async function load() {
   if(writing) await writing
@@ -188,6 +207,13 @@ async function load() {
   const state=await desk.load(e.encounterId)
   citations.value=state.references??[]
   revision.value=state.copy.revision
+  if (e.status === 'COMPLETED') {
+    if (!state.formal || state.formal.summary.version !== state.baseVersion) {
+      throw new Error('未找到一致的归档版本，请重新载入。')
+    }
+    showCompleted(e, state.formal)
+    return
+  }
   source.value=state.source
   const [p, rows] = await Promise.all([records.profile(e.patientId), records.history(e.patientId)])
   const current = rows.find(x => x.encounterId === e.encounterId)
@@ -554,7 +580,7 @@ async function completeEncounter() {
         result.patientId !== e.patientId || result.status !== 'COMPLETED') {
       throw new Error('返回的就诊信息不符，请重新载入核对')
     }
-    visit.value = result
+    showCompleted(result, record.value!)
     completionFailed.value = false
     notice.value = '就诊已完成，病历已归档。'
   } catch (cause) {
@@ -646,7 +672,7 @@ onMounted(() => run(load))
             </button>
           </template>
         </section>
-        <section v-if="doctor && visit">
+        <section v-if="doctor && visit?.status === 'IN_PROGRESS'">
           <h2><Icon name="history"/>历史检索</h2>
           <fieldset :disabled="busy">
           <button @click="recent(30)">近30天</button> <button @click="recent(90)">近90天</button>
