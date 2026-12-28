@@ -26,7 +26,11 @@ export const queries = {
   patient: (id: string) => data<S['PatientDTO']>(http.get('/patients/' + id)),
   doctor: (id: string) => data<S['DoctorDTO']>(http.get('/doctors/' + id)),
   departments: () => list<S['DepartmentDTO']>('/departments'),
-  encounters: (status?: string) => list<S['EncounterQueueItemDTO']>('/encounters', status ? { status } : {}),
+  encounters: (status?: string, visitDate?: string) =>
+    list<S['EncounterQueueItemDTO']>('/encounters', {
+      ...(status ? { status } : {}),
+      ...(visitDate ? { visitDate } : {}),
+    }),
   encounter: (id: string) => data<S['EncounterDTO']>(http.get('/encounters/' + id)),
   registration: (id: string) => data<S['RegistrationDTO']>(http.get('/triage/registrations/' + id)),
   sessions: () => list<S['SessionHistoryItem']>('/triage/sessions'),

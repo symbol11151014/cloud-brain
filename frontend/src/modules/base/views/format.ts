@@ -6,6 +6,33 @@ export const SLOT_LABEL: Record<string, string> = { MORNING: '上午', AFTERNOON
 export const REG_STATUS_LABEL: Record<string, string> = { BOOKED: '已预约', CHECKED_IN: '已签到接诊' }
 export const SESSION_STATUS_LABEL: Record<string, string> = { COLLECTING: '采集中', SUMMARIZED: '已出摘要' }
 
+// 展示状态与后端枚举解耦：WAITING 按预约日期（上海时区）细分，联调方案 2026-12-28 与刘佳昕对齐。
+const PAST_WAITING_LABEL = '未就诊（已过期）'
+const TODAY_WAITING_LABEL = '候诊中'
+const FUTURE_WAITING_LABEL = '已预约'
+
+// 上海时区当天（YYYY-MM-DD）。固定 UTC+8 计算，不随浏览器时区漂移，可直接与 visitDate 字典序比较。
+export function shanghaiToday(): string {
+  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+}
+
+export function displayStatus(visitDate: string, status: string): string {
+  if (status === 'IN_PROGRESS') return STATUS_LABEL.IN_PROGRESS
+  if (status === 'COMPLETED') return STATUS_LABEL.COMPLETED
+  if (status === 'WAITING') {
+    const today = shanghaiToday()
+    if (visitDate < today) return PAST_WAITING_LABEL
+    if (visitDate === today) return TODAY_WAITING_LABEL
+    return FUTURE_WAITING_LABEL
+  }
+  return status
+}
+
+// 仅"当天 + 候诊中"允许开始接诊；过去/未来的 WAITING 只作记录展示，已接诊记录不受影响。
+export function canStart(visitDate: string, status: string): boolean {
+  return status === 'WAITING' && visitDate === shanghaiToday()
+}
+
 export function fmtDateTime(iso?: string) {
   if (!iso) return '—'
   return iso.replace('T', ' ').slice(0, 19)

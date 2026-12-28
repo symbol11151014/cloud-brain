@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { queries, type S } from '../api/queries'
-import { REG_STATUS_LABEL, STATUS_LABEL } from './format'
+import { REG_STATUS_LABEL, STATUS_LABEL, displayStatus } from './format'
 
 const props = defineProps<{ encounterId: string }>()
 const router = useRouter()
@@ -18,11 +18,23 @@ const error = ref('')
 
 const deptName = computed(() =>
   visit.value ? departments.value[visit.value.departmentId] || visit.value.departmentId : '')
+// 详情接口不带出诊日期，从本人就诊列表补齐后按 visitDate + status 计算展示状态（WAITING 细分）。
+// 列表查询失败或无匹配记录时不能把 WAITING 兜底成"候诊中"，否则未来预约/过期记录会被误判（PR #24 意见）。
+const visitDate = ref('')
+const dateState = ref<'loading' | 'ok' | 'missing'>('loading')
+const display = computed(() => {
+  if (!visit.value) return ''
+  if (visit.value.status !== 'WAITING') return STATUS_LABEL[visit.value.status] ?? visit.value.status
+  if (dateState.value === 'ok' && visitDate.value) return displayStatus(visitDate.value, 'WAITING')
+  return '待确认就诊日期'
+})
 
 async function load() {
   busy.value = true
   error.value = ''
   visit.value = registration.value = doctor.value = undefined
+  visitDate.value = ''
+  dateState.value = 'loading'
   try {
     const detail = await queries.encounter(props.encounterId)
     visit.value = detail
@@ -32,6 +44,12 @@ async function load() {
         departments.value = Object.fromEntries(rows.map(d => [d.departmentId, d.name]))
       }).catch(() => {}),
       queries.doctor(detail.doctorId).then(d => { doctor.value = d }).catch(() => {}),
+      queries.encounters().then(rows => {
+        visitDate.value = rows.find(row => row.encounterId === detail.encounterId)?.visitDate ?? ''
+        dateState.value = visitDate.value ? 'ok' : 'missing'
+      }).catch(() => {
+        dateState.value = 'missing'
+      }),
     ]
     if (detail.registrationId) {
       jobs.push(queries.registration(detail.registrationId).then(r => { registration.value = r }).catch(() => {}))
@@ -67,12 +85,19 @@ onMounted(load)
         <h2>就诊信息</h2>
         <dl>
           <dt>就诊编号</dt><dd>{{ visit.encounterId }}</dd>
-          <dt>状态</dt><dd>{{ STATUS_LABEL[visit.status] }}</dd>
+          <dt>状态</dt><dd>{{ display }}</dd>
           <dt>科室</dt><dd>{{ deptName }}</dd>
           <dt>挂号编号</dt><dd>{{ visit.registrationId }}</dd>
           <dt>挂号状态</dt><dd>{{ registration ? REG_STATUS_LABEL[registration.status] ?? registration.status : '—' }}</dd>
           <dt>接诊医生</dt><dd>{{ doctor ? `${doctor.name}（${doctor.title}）` : visit.doctorId }}</dd>
         </dl>
+        <small v-if="visit.status === 'WAITING' && dateState === 'loading'" class="note" role="status">
+          正在确认就诊日期…
+        </small>
+        <small v-else-if="visit.status === 'WAITING' && dateState === 'missing'" class="note" role="alert">
+          暂时无法确认就诊日期，状态可能不准确。
+          <button class="row" :disabled="busy" @click="load">重新加载</button>
+        </small>
       </section>
 
       <section v-if="doctor">
@@ -83,7 +108,10 @@ onMounted(load)
 
       <section>
         <h2>就诊提示</h2>
-        <p v-if="visit.status === 'WAITING'">已挂号成功，正在候诊，请按号序耐心等待医生叫号。</p>
+        <p v-if="display === '待确认就诊日期'">就诊日期确认中；确认后将区分候诊中、已预约或已过期。</p>
+        <p v-else-if="display === '未就诊（已过期）'">该预约已过就诊日期且未就诊；如仍需就诊，请重新挂号。</p>
+        <p v-else-if="display === '候诊中'">已挂号成功，正在候诊，请按号序耐心等待医生叫号。</p>
+        <p v-else-if="display === '已预约'">预约成功，就诊当天可正常就诊，请留意时间。</p>
         <p v-else-if="visit.status === 'IN_PROGRESS'">就诊进行中，请配合医生完成问诊。</p>
         <p v-else>本次就诊已完成。</p>
         <div class="actions">
@@ -97,4 +125,7 @@ onMounted(load)
   </main>
 </template>
 
+<style scoped>
+.note button { margin-top:6px; padding:4px 10px; font-size:13px; width:auto }
+</style>
 <style scoped src="./workspace.css"></style>
