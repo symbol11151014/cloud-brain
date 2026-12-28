@@ -84,11 +84,13 @@ onMounted(load)
 </template>
 
 <style scoped>
-.toolbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px }
-.segments { display:flex; flex-wrap:wrap; gap:8px }
-.segment { padding:6px 14px; border-radius:999px; font-size:13px; background:#fbfdfe }
+/* 手机屏：工具栏单行，分段横向滑动、刷新固定右端（不换行堆叠）。 */
+.toolbar { display:flex; align-items:center; gap:12px; margin-bottom:16px }
+.segments { flex:1; display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch }
+.segments::-webkit-scrollbar { display:none }
+.segment { flex:0 0 auto; padding:6px 14px; border-radius:999px; font-size:13px; background:#fbfdfe }
 .segment.active { background:#116e65; color:white; border-color:#116e65; font-weight:600 }
-.icon-btn { width:36px; height:36px; padding:0; border-radius:50%; font-size:16px; display:grid; place-items:center }
+.icon-btn { flex:0 0 auto; width:36px; height:36px; padding:0; border-radius:50%; font-size:16px; display:grid; place-items:center }
 .visit-card { display:block; width:100%; text-align:left; margin-top:10px; padding:12px 16px; white-space:normal }
 .visit-top { display:flex; justify-content:space-between; align-items:center; gap:12px }
 .visit-top strong { font-size:15px }
