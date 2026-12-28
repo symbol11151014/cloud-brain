@@ -408,32 +408,35 @@ function chooseDoctor(match: DoctorMatch) {
 
 let bookingKey = ''
 
+// 幂等键兼容：crypto.randomUUID 仅在安全上下文（https/localhost）可用，局域网 IP 的 HTTP 下不存在；
+// 降级 getRandomValues，浏览器过旧再兜底时间戳+随机数（后端仅要求非空且 ≤128 字符，无 UUID 格式校验）。
+function makeIdempotencyKey(): string {
+  try {
+    if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID()
+    const bytes = crypto?.getRandomValues?.(new Uint8Array(16))
+    if (bytes) return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  } catch { /* 走兜底 */ }
+  return `bk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 async function confirmBooking() {
   if (!chosen.value || booking.value) return
   booking.value = true
   bookingError.value = ''
-  if (!bookingKey) bookingKey = crypto.randomUUID()
-
   try {
-    // 直接挂号省略 sessionId（契约要求），导诊后挂号携带；契约中 sessionId 已是可选字段，
-    // 类型标注即可让两个分支通过结构检查，无需 as 强转（强转会掩盖漏写必填字段的错误）。
+    // 键的生成放在 try 内：即使生成失败也走统一错误处理复位按钮，不会卡在加载态。
+    if (!bookingKey) bookingKey = makeIdempotencyKey()
+    // 直接挂号省略 sessionId（契约可选字段），类型标注即可校验，无需 as 强转掩盖漏写。
     const payload: BookingRequest = sessionId.value
-      ? {
-          sessionId: sessionId.value,
-          scheduleId: chosen.value.schedule.scheduleId,
-          confirmed: true,
-        }
-      : {
-          scheduleId: chosen.value.schedule.scheduleId,
-          confirmed: true,
-        }
+      ? { sessionId: sessionId.value, scheduleId: chosen.value.schedule.scheduleId, confirmed: true }
+      : { scheduleId: chosen.value.schedule.scheduleId, confirmed: true }
 
     result.value = await registerPatient(payload, bookingKey)
     step.value = 3
     ElMessage.success('挂号成功')
   } catch (error) {
-    // 区分号源已满（409/10009）与时段已截止（422/10022）：提示语不同，且号源状态已变化，
-    // 两种情况都自动回到选号步骤并刷新当前日期的排班，避免患者拿着过期号源反复重试。
+    // 区分号源已满（409/10009）与时段已截止（422/10022）：提示语不同且号源状态已变化，
+    // 都自动回到选号步骤并刷新排班，避免患者拿着过期号源反复重试。
     const code = error instanceof TriageApiError ? error.code : 0
     const CODE_HINTS: Record<number, string> = {
       10009: '该时段号源已满，已为您刷新可预约时段，请重新选择。',
