@@ -136,8 +136,9 @@ public class RegistrationService {
     }
 
     private static void validateRequestKey(String requestKey) {
-        if (requestKey == null || requestKey.isBlank() || requestKey.length() > 128) {
-            throw new Failure(400, 10001, "Idempotency-Key 必填且不能超过 128 个字符");
+        if (!TriageIdempotencyKeys.isValid(requestKey)) {
+            throw new Failure(400, 10001,
+                    "Idempotency-Key 仅允许 ASCII 字母、数字、下划线和连字符，长度为 1-128");
         }
     }
 

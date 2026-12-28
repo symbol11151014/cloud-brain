@@ -168,6 +168,20 @@ class EncounterServiceTest {
         assertThat(result.status()).isEqualTo(EncounterStatus.IN_PROGRESS);
     }
 
+    @Test
+    void invalidStartIdempotencyKeyIsRejectedBeforeLoadingEncounter() {
+        assertThatThrownBy(() -> service.start(601L, "invalid key"))
+                .isInstanceOf(EncounterService.Failure.class)
+                .satisfies(error -> {
+                    var failure = (EncounterService.Failure) error;
+                    assertThat(failure.status).isEqualTo(400);
+                    assertThat(failure.code).isEqualTo(10001);
+                });
+
+        verify(store, never()).encounter(anyLong(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(store, never()).updateStarted(org.mockito.ArgumentMatchers.any());
+    }
+
     private static RegistrationStore.EncounterRow encounter(
             long doctorId, EncounterStatus status, RegistrationStatus registrationStatus) {
         return encounter(doctorId, status, registrationStatus, VISIT_DATE);

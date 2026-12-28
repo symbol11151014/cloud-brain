@@ -2559,7 +2559,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description 一次业务操作唯一键，重试复用 */
+                /** @description 一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符 */
                 "Idempotency-Key": string;
             };
             path: {
@@ -2620,7 +2620,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description 一次业务操作唯一键，重试复用 */
+                /** @description 一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符 */
                 "Idempotency-Key": string;
             };
             path: {
@@ -3159,7 +3159,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description 一次业务操作唯一键，重试复用 */
+                /** @description 一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符 */
                 "Idempotency-Key": string;
             };
             path?: never;
