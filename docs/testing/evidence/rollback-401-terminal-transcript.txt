@@ -1,0 +1,23 @@
+扣号后写入失败事务回滚：终端输出转录
+日期：2026-12-27
+来源：PowerShell 执行 test-registration-rollback.ps1 后粘贴的输出（不是脚本自动保存的原始 stdout 文件）
+脱敏：不含 Token、数据库密码、密钥。
+
+schedule=401 patient=102 remaining_before=5 existing_registration=0 trigger_existing=0
+trigger_created=trg_force_registration_failure_test
+http_status=500
+response_body={"timestamp":"2026-12-27T13:25:32.210+08:00","status":500,"error":"Internal Server Error","path":"/api/v1/triage/registrations"}
+
+数据库前后对比：
+- base_schedule.id=401 remaining_quota：5 → 5
+- triage_registration：患者 102、schedule 401 的记录数 0 → 0
+- base_encounter：患者 102 的记录数 0 → 0
+- triage_registration_request：request_key=mysql-rollback-401-102 的记录数 0 → 0
+- information_schema.triggers 中临时触发器：测试后 0
+
+remaining_after=5 registration_count=0 encounter_count=0 request_count=0 trigger_remaining=0
+ROLLBACK_RESULT=PASS
+
+待补：
+后端 PowerShell 窗口中包含 “forced registration failure for rollback test” 的 Caused by 异常堆栈。
+当前项目未发现后端日志文件，因此该异常日志尚未归档；本文件只证明终端可见响应及数据库前后结果，不冒充完整堆栈证据。
