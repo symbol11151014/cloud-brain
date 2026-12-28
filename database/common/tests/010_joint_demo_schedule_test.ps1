@@ -4,7 +4,9 @@
 #   2. 模拟隔天执行，按实际日期补齐当天联调样本；
 #   3. 已扣减余号的排班不被复位；
 #   4. 已有关联挂号记录的排班不受影响；
-#   5. ID / 唯一键冲突时显式提示，不静默遗漏必要样本。
+#   5a. 预设 ID 被占用（自然键不冲突）显式报 ID_CONFLICT；
+#   5b. 预设 ID 占用 + 自然键命中另一条，判双重冲突，两条行均保留；
+#   5c. 自然键已有行（ID 与预设不同）跳过不覆盖，自检展示真实行 ID/余号/状态。
 param(
     [string]$Mysql = "D:\Program Files\MySQL\mysql-8.0.26-winx64\bin\mysql.exe",
     [int]$Port = 33306
@@ -42,6 +44,14 @@ function Source-010([switch]$NextDay) {
 }
 function Check([string]$name, [bool]$ok, [string]$detail) {
     $results.Add([pscustomobject]@{ 结论 = if ($ok) { "PASS" } else { "FAIL" }; 用例 = $name; 实际 = $detail })
+}
+function ScenarioRow([string]$output, [int]$no) {
+    foreach ($line in ($output -split "`n")) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $f = $line -split "`t"
+        if ($f[0] -eq "$no") { return $f }
+    }
+    return $null
 }
 function Drop-OwnDb {
     if ($script:CreatedDb) {
@@ -121,7 +131,7 @@ try {
     $todayIds = Scalar "SELECT GROUP_CONCAT(id) FROM base_schedule WHERE id>=60000 AND visit_date=CURDATE();"
     Check "隔天样本 ID 与当天不冲突" ($simIds -ne $todayIds -and $simIds -ne '') "sim=$simIds"
 
-    # 5. 冲突显式提示：占用场景 1 的派生 ID（自然键不冲突），脚本应报 ID_CONFLICT 并以非零码退出
+    # 5a. ID 冲突显式提示：占用场景 1 的派生 ID（自然键不冲突），脚本应报 ID_CONFLICT 并以非零码退出
     $conflictId = Scalar "SELECT 60000 + TO_DAYS(CURDATE())*10 + 1;"
     Sql "DELETE FROM base_schedule WHERE id=$conflictId;" | Out-Null
     Sql "INSERT INTO base_schedule (id, doctor_id, department_id, visit_date, time_slot, quota, remaining_quota)
@@ -131,15 +141,52 @@ try {
     Check "ID 冲突显式报错" $conflictReported "exitOk=$($conflict.Ok); output=$($conflict.Output.Substring(0, [Math]::Min(160, $conflict.Output.Length)))"
     Sql "DELETE FROM base_schedule WHERE id=$conflictId;" | Out-Null
 
-    # 自然键已存在：预占场景 2 的自然键，脚本跳过并标注 PRE_EXISTING，不覆盖、不报错
+    # 5b. 双重冲突：预设 ID 被其它排班占用，同时自然键命中另一条记录，应识别为 ID_CONFLICT，两条行都保留
+    $preset3 = Scalar "SELECT 60000 + TO_DAYS(CURDATE())*10 + 3;"
+    $natRow3 = Scalar "SELECT 60000 + TO_DAYS(CURDATE())*10 + 98;"
+    Sql "DELETE FROM base_schedule WHERE id=$preset3;" | Out-Null
+    Sql "INSERT INTO base_schedule (id, doctor_id, department_id, visit_date, time_slot, quota, remaining_quota)
+         VALUES ($preset3, 203, 302, DATE_ADD(CURDATE(), INTERVAL 10 DAY), 'MORNING', 1, 1);" | Out-Null
+    Sql "INSERT INTO base_schedule (id, doctor_id, department_id, visit_date, time_slot, quota, remaining_quota)
+         VALUES ($natRow3, 205, 303, CURDATE(), 'EVENING', 8, 4);" | Out-Null
+    $dual = Source-010
+    $dualConflict = (-not $dual.Ok) -and ($dual.Output -match 'ID_CONFLICT')
+    $row3 = ScenarioRow $dual.Output 3
+    $dualPresetKept = [int](Scalar "SELECT COUNT(*) FROM base_schedule WHERE id=$preset3 AND doctor_id=203;")
+    $dualNatKept = [int](Scalar "SELECT COUNT(*) FROM base_schedule WHERE id=$natRow3 AND remaining_quota=4;")
+    Check "ID 占用+自然键另一条 判双重冲突" $dualConflict "exitOk=$($dual.Ok)"
+    Check "双重冲突：两条行均保留未被改动" ($dualPresetKept -eq 1 -and $dualNatKept -eq 1) "preset=$dualPresetKept nat=$dualNatKept"
+    if ($null -ne $row3) {
+        Check "双重冲突：自检标记 ID_CONFLICT" ($row3[12] -eq 'ID_CONFLICT') "state=$($row3[12])"
+        Check "双重冲突：展示自然键真实行 ID" ($row3[2] -eq "$natRow3") "realId=$($row3[2]) expect=$natRow3"
+    } else {
+        Check "双重冲突：自检标记 ID_CONFLICT" $false "未解析到场景 3 行"
+        Check "双重冲突：展示自然键真实行 ID" $false "未解析到场景 3 行"
+    }
+    Sql "DELETE FROM base_schedule WHERE id IN ($preset3, $natRow3);" | Out-Null
+
+    # 5c. 自然键已存在：预占场景 2 的自然键（ID 与预设不同），自检须展示真实行 ID、余号与可约状态，跳过且不覆盖
+    $placeholderId = Scalar "SELECT 60000 + TO_DAYS(CURDATE())*10 + 99;"
     Sql "DELETE FROM base_schedule WHERE doctor_id=202 AND visit_date=CURDATE() AND time_slot='AFTERNOON';" | Out-Null
     Sql "INSERT INTO base_schedule (id, doctor_id, department_id, visit_date, time_slot, quota, remaining_quota)
-         VALUES (60000 + TO_DAYS(CURDATE())*10 + 99, 202, 301, CURDATE(), 'AFTERNOON', 3, 2);" | Out-Null
+         VALUES ($placeholderId, 202, 301, CURDATE(), 'AFTERNOON', 3, 2);" | Out-Null
     $preExist = Source-010
-    $preExistState = if ($preExist.Ok) {
+    $row2 = ScenarioRow $preExist.Output 2
+    $preExistState = if ($preExist.Ok -and $null -ne $row2) {
         [int](Scalar "SELECT COUNT(*) FROM base_schedule WHERE doctor_id=202 AND visit_date=CURDATE() AND time_slot='AFTERNOON' AND remaining_quota=2;")
     } else { 0 }
     Check "自然键已有行跳过且未覆盖" ($preExist.Ok -and $preExistState -eq 1) "preExist=$preExistState"
+    if ($null -ne $row2) {
+        Check "自然键已有行：自检展示真实排班 ID" ($row2[2] -eq "$placeholderId") "realId=$($row2[2]) expect=$placeholderId"
+        Check "自然键已有行：真实余号未被覆盖" ($row2[11] -eq '2') "actualRemaining=$($row2[11])"
+        Check "自然键已有行：状态按真实行判定" ($row2[13] -ne '-') "status=$($row2[13])"
+        Check "自然键已有行：标记 PRE_EXISTING" ($row2[12] -eq 'PRE_EXISTING') "state=$($row2[12])"
+    } else {
+        Check "自然键已有行：自检展示真实排班 ID" $false "未解析到场景 2 行"
+        Check "自然键已有行：真实余号未被覆盖" $false "未解析到场景 2 行"
+        Check "自然键已有行：状态按真实行判定" $false "未解析到场景 2 行"
+        Check "自然键已有行：标记 PRE_EXISTING" $false "未解析到场景 2 行"
+    }
 
     $results | Format-Table -AutoSize
     $fail = ($results | Where-Object 结论 -eq 'FAIL').Count

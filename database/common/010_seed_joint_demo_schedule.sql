@@ -80,10 +80,12 @@ SELECT p.schedule_id, p.doctor_id, p.department_id, p.visit_date, p.time_slot, p
 
 -- 自检：预设场景 vs 实际可约状态。seed_state 说明：
 --   SEEDED       本次落库；PRE_EXISTING 自然键已有基线行（跳过，未改动）；
---   ID_CONFLICT 派生 ID 被其它业务行占用；MISSING 自检后仍缺失。
--- actual_status 按日期、时段截止时间、实际余号实时判定，不沿用预设形态。
+--   ID_CONFLICT 派生 ID 被其它业务行占用；若 ID 占用与自然键命中同时存在，同样判冲突；
+--   MISSING 自检后仍缺失。
+-- 取值优先自然键命中的真实行 sn，其次预设 ID 命中行 s；actual_status 按真实行的日期、时段截止、余号实时判定。
 SELECT p.scenario_no,
-       p.schedule_id,
+       p.schedule_id AS preset_schedule_id,
+       COALESCE(sn.id, s.id) AS schedule_id,
        p.doctor_id,
        d.name AS doctor,
        p.department_id,
@@ -92,34 +94,35 @@ SELECT p.scenario_no,
        p.time_slot,
        p.quota,
        p.remaining_quota AS preset_remaining,
-       s.remaining_quota AS actual_remaining,
+       COALESCE(sn.remaining_quota, s.remaining_quota) AS actual_remaining,
        CASE
            WHEN s.id IS NULL AND sn.id IS NULL THEN 'MISSING'
+           WHEN s.id IS NOT NULL AND sn.id IS NOT NULL AND s.id <> sn.id THEN 'ID_CONFLICT'
            WHEN ex.doctor_id IS NOT NULL THEN 'PRE_EXISTING'
            WHEN s.id IS NOT NULL AND sn.id IS NULL THEN 'ID_CONFLICT'
            WHEN s.id IS NOT NULL THEN 'SEEDED'
            ELSE 'ID_CONFLICT'
        END AS seed_state,
        CASE
-           WHEN s.id IS NULL THEN '-'
-           WHEN s.visit_date < @seed_today
-             OR (s.visit_date = @seed_today AND CURTIME() >
+           WHEN COALESCE(sn.id, s.id) IS NULL THEN '-'
+           WHEN COALESCE(sn.visit_date, s.visit_date) < @seed_today
+             OR (COALESCE(sn.visit_date, s.visit_date) = @seed_today AND CURTIME() >
                  CASE p.time_slot
                      WHEN 'MORNING'   THEN '11:30:00'
                      WHEN 'AFTERNOON' THEN '16:30:00'
                      WHEN 'EVENING'   THEN '20:30:00'
                  END)
                THEN '已过期'
-           WHEN s.remaining_quota = 0 THEN '已满号'
-           WHEN s.remaining_quota = 1 THEN '仅剩一号'
+           WHEN COALESCE(sn.remaining_quota, s.remaining_quota) = 0 THEN '已满号'
+           WHEN COALESCE(sn.remaining_quota, s.remaining_quota) = 1 THEN '仅剩一号'
            ELSE '可约'
        END AS actual_status,
        p.preset_kind,
        CASE
-           WHEN s.id IS NULL THEN 'N/A'
-           WHEN p.preset_kind = 'full'      AND s.remaining_quota = 0 THEN 'MATCH'
-           WHEN p.preset_kind = 'last_one'  AND s.remaining_quota = 1 THEN 'MATCH'
-           WHEN p.preset_kind = 'available' AND s.remaining_quota > 0 THEN 'MATCH'
+           WHEN COALESCE(sn.id, s.id) IS NULL THEN 'N/A'
+           WHEN p.preset_kind = 'full'      AND COALESCE(sn.remaining_quota, s.remaining_quota) = 0 THEN 'MATCH'
+           WHEN p.preset_kind = 'last_one'  AND COALESCE(sn.remaining_quota, s.remaining_quota) = 1 THEN 'MATCH'
+           WHEN p.preset_kind = 'available' AND COALESCE(sn.remaining_quota, s.remaining_quota) > 0 THEN 'MATCH'
            ELSE 'MISMATCH'
        END AS preset_match
   FROM tmp_010_seed p
@@ -130,7 +133,7 @@ SELECT p.scenario_no,
   LEFT JOIN base_department dp ON dp.id = p.department_id
  ORDER BY p.scenario_no;
 
--- 冲突 / 遗漏显式报错：ID 占用冲突或场景未落库，不静默遗漏必要样本
+-- 冲突 / 遗漏显式报错：ID 占用冲突、ID 与自然键双重占用、或场景未落库，不静默遗漏必要样本
 SET @seed_bad := (
     SELECT COUNT(*)
       FROM tmp_010_seed p
@@ -138,17 +141,20 @@ SET @seed_bad := (
       LEFT JOIN base_schedule sn ON sn.doctor_id = p.doctor_id AND sn.visit_date = p.visit_date AND sn.time_slot = p.time_slot
      WHERE (s.id IS NULL AND sn.id IS NULL)
         OR (s.id IS NOT NULL AND sn.id IS NULL)
+        OR (s.id IS NOT NULL AND sn.id IS NOT NULL AND s.id <> sn.id)
 );
 
 SET @seed_bad_kind := (
     SELECT GROUP_CONCAT(CONCAT('场景', p.scenario_no, ':',
         CASE WHEN s.id IS NULL AND sn.id IS NULL THEN 'MISSING'
-             WHEN s.id IS NOT NULL AND sn.id IS NULL THEN 'ID_CONFLICT' END) SEPARATOR ', ')
+             WHEN s.id IS NOT NULL AND sn.id IS NULL THEN 'ID_CONFLICT'
+             WHEN s.id IS NOT NULL AND sn.id IS NOT NULL AND s.id <> sn.id THEN 'ID_CONFLICT' END) SEPARATOR ', ')
       FROM tmp_010_seed p
       LEFT JOIN base_schedule s  ON s.id = p.schedule_id
       LEFT JOIN base_schedule sn ON sn.doctor_id = p.doctor_id AND sn.visit_date = p.visit_date AND sn.time_slot = p.time_slot
      WHERE (s.id IS NULL AND sn.id IS NULL)
         OR (s.id IS NOT NULL AND sn.id IS NULL)
+        OR (s.id IS NOT NULL AND sn.id IS NOT NULL AND s.id <> sn.id)
 );
 
 SELECT @seed_bad AS missing_or_conflict,
