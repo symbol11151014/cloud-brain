@@ -82,15 +82,15 @@ async function open(){
 
 <style scoped>
 .rx48 .evidence-button{font-size:13px;margin-left:auto;padding:4px 10px}
-dialog{border:1px solid #dbe5f1;color:#172b47;border-radius:14px;padding:20px;width:min(710px,94vw);max-height:85dvh;overflow:auto;font-size:14px;font-weight:400}
-dialog::backdrop{background:#142c5055}
+dialog{border:1px solid var(--rx-border);color:var(--rx-ink);border-radius:14px;padding:20px;width:min(710px,94vw);max-height:85dvh;overflow:auto;font-size:14px;font-weight:400}
+dialog::backdrop{background:#12313e55}
 .heading{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .heading{justify-content:space-between;font-size:16px}
-.delta,.snapshot{margin-top:10px;padding:11px 14px;border-radius:8px;background:#f3f7fc;overflow-wrap:anywhere}
+.delta,.snapshot{margin-top:10px;padding:11px 14px;border-radius:8px;background:var(--rx-subtle);overflow-wrap:anywhere}
 .removed,.finding,.delta,.snapshot{line-height:1.9}
 .removed{color:#167451}
 .finding{color:#955018}
 h3,details{margin:16px 0 6px;font-size:14px}
-summary{cursor:pointer;color:#225da2}
-.delta{background:#eaf4ff;color:#1253a9}
+summary{cursor:pointer;color:var(--rx-action)}
+.delta{background:var(--rx-selected);color:var(--rx-action)}
 </style>

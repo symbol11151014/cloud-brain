@@ -31,7 +31,7 @@ public record RxAccess(ObjectProvider<EncounterApi> visits,
     }
     public EncounterDTO read(long id) {
         var user=doctor();
-        var visit=needed(visits).getEncounter(id);
+        var visit=encounterCall(() -> needed(visits).getEncounter(id));
         require(visit!=null && visit.encounterId()==id && user.doctorId().equals(visit.doctorId()),
                 403,"非本次接诊医生");
         return visit;
@@ -43,12 +43,39 @@ public record RxAccess(ObjectProvider<EncounterApi> visits,
     }
     public <T> T locked(long id, Supplier<T> action) {
         var doctor=doctor();
-        return needed(visits).withWriteLock(id, visit -> {
+        return encounterCall(() -> needed(visits).withWriteLock(id, visit -> {
             require(visit!=null && visit.encounterId()==id && doctor.doctorId().equals(visit.doctorId()),
                     403,"非本次接诊医生");
             require(visit.status()==EncounterStatus.IN_PROGRESS && !needed(records).isArchived(id),
                     409,"就诊未接诊、已归档或已结束");
             return action.get();
-        });
+        }));
+    }
+
+    // EncounterApi 尚未定义公共异常。仅转换已知的就诊错误，其他异常原样传播。
+    private static <T> T encounterCall(Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (RuntimeException ex) {
+            var type=ex.getClass();
+            if (!type.getName().equals("com.neuedu.cloudhospital.modules.triage.service.EncounterService$Failure"))
+                throw ex;
+            try {
+                int status=type.getField("status").getInt(ex);
+                int code=type.getField("code").getInt(ex);
+                boolean known=switch (status) {
+                    case 400 -> code==10001;
+                    case 401 -> code==20001;
+                    case 403 -> code==20003;
+                    case 404 -> code==10004;
+                    case 409 -> code==10009;
+                    default -> false;
+                };
+                if (known) throw new RxFailure(status,ex.getMessage());
+            } catch (ReflectiveOperationException | IllegalArgumentException ignored) {
+                // 接口实现变化时保留原异常，避免将未知故障误报为业务拒绝。
+            }
+            throw ex;
+        }
     }
 }

@@ -49,11 +49,11 @@ async function view(row:MedicalRecordSummaryDTO){
     <p v-if="pending">读取中…</p>
     <p v-else-if="error" role="alert">{{error}}</p>
     <p v-else-if="page&&!rows.length&&!more">暂无已归档病历</p>
-    <p v-if="excerpt">{{excerpt}} <button type="button" @click="emit('cite',excerpt)">引用到相关诊疗史</button></p>
+    <p v-if="excerpt">{{excerpt}} <button type="button" title="将这条历史病历填入下方相关诊疗史" @click="emit('cite',excerpt)">填入下方相关诊疗史</button></p>
   </details>
 </template>
 <style scoped>
-summary{cursor:pointer;color:#1762bf;font-size:14px}
+summary{cursor:pointer;color:var(--rx-action);font-size:14px}
 details{margin-bottom:10px}
 button{margin:6px 6px 0 0}
 </style>

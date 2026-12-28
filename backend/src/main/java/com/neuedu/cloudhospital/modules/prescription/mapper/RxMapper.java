@@ -84,7 +84,7 @@ public interface RxMapper {
     @Update("update rx_prescription set version=version+1 where id=#{id} and version=#{version} and status='DRAFT'")
     int bump(@Param("id") long id,@Param("version") int version);
     @Update("""
-        update rx_prescription set status='CONFIRMED',version=version+1,confirmed_at=#{time}
+        update rx_prescription set status='CONFIRMED',confirmed_at=#{time}
         where id=#{id} and version=#{version} and status='DRAFT'
         """)
     int confirm(@Param("id") long id,@Param("version") int version,@Param("time") java.time.LocalDateTime time);
