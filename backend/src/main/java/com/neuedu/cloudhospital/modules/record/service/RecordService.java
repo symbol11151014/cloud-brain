@@ -56,7 +56,7 @@ public class RecordService {
 
     /** 借用一组的就诊写锁，在回调事务里核对身份并写入。二组写处方也要使用同一把锁。 */
     private <T> T locked(long visit,Function<EncounterDTO,T> work) {
-        return access.encounters().getObject().withWriteLock(visit,
+        return access.withWriteLock(visit,
                 e -> tx.execute(s -> {
                     allow(e.encounterId()==visit && Objects.equals(access.user().doctorId(),e.doctorId()));
                     allow(Objects.equals(access.doctor(visit).patientId(),e.patientId()));

@@ -1,5 +1,6 @@
 package com.neuedu.cloudhospital.modules.record.controller;
 
+import com.neuedu.cloudhospital.common.exception.BizException;
 import com.neuedu.cloudhospital.common.result.ApiResponse;
 import com.neuedu.cloudhospital.modules.record.service.RecordFailure;
 import com.neuedu.cloudhospital.modules.record.service.Workspace;
@@ -61,6 +62,12 @@ public class RecordErrors {
         String trace=Workspace.trace();
         failure(code,trace);
         return ResponseEntity.status(http).body(new ApiResponse<>(code,message,null,trace));
+    }
+
+    @ExceptionHandler(BizException.class)
+    ResponseEntity<ApiResponse<Void>> dependency(BizException e) {
+        var code=e.errorCode();
+        return error(code.status().value(),code.code(),code.defaultMessage());
     }
 
     @ExceptionHandler(RecordFailure.class)

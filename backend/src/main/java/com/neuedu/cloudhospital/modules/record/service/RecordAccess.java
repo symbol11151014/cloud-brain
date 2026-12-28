@@ -4,6 +4,10 @@ import com.neuedu.cloudhospital.modules.record.dto.RecordModels.*;
 import com.neuedu.cloudhospital.shared.dto.*;
 import com.neuedu.cloudhospital.shared.enums.*;
 import java.util.*;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import com.neuedu.cloudhospital.common.exception.BizException;
+import com.neuedu.cloudhospital.common.exception.ErrorCode;
 import static com.neuedu.cloudhospital.modules.record.service.RecordFailure.*;
 import com.neuedu.cloudhospital.shared.api.*;
 import org.springframework.beans.factory.ObjectProvider;
@@ -38,9 +42,35 @@ public record RecordAccess(ObjectProvider<EncounterApi> encounters, ObjectProvid
     public EncounterDTO doctor(long id) {
         var u = user();
         allow(u.role()==Role.DOCTOR && u.doctorId()!=null);
-        var e = encounters.getObject().getEncounter(id);
+        var e = encounterCall(() -> encounters.getObject().getEncounter(id));
         allow(Objects.equals(id,e.encounterId()) && u.doctorId().equals(e.doctorId()));
         return e;
+    }
+
+    <T> T withWriteLock(long id, Function<EncounterDTO,T> work) {
+        return encounterCall(() -> encounters.getObject().withWriteLock(id,work));
+    }
+
+    // EncounterApi 未声明公共异常。仅识别就诊服务已知的状态码组合，避免依赖其实现类。
+    private static <T> T encounterCall(Supplier<T> request) {
+        try {
+            return request.get();
+        } catch (RuntimeException ex) {
+            var type = ex.getClass();
+            if (!type.getName().equals("com.neuedu.cloudhospital.modules.triage.service.EncounterService$Failure"))
+                throw ex;
+            try {
+                int status = type.getField("status").getInt(ex);
+                int code = type.getField("code").getInt(ex);
+                for (var error : ErrorCode.values()) {
+                    if (error.status().is4xxClientError() && error.status().value()==status && error.code()==code)
+                        throw new BizException(error);
+                }
+            } catch (ReflectiveOperationException | IllegalArgumentException ignored) {
+                // 若对方调整了异常结构，保留原始错误。
+            }
+            throw ex;
+        }
     }
 
     public EncounterDTO active(long id) {
