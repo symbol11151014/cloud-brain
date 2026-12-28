@@ -15,9 +15,13 @@ import com.neuedu.cloudhospital.shared.enums.Role;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.function.Function;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -37,17 +41,30 @@ public class EncounterService implements EncounterApi {
         }
     }
 
+    private static final ZoneId HOSPITAL_ZONE = ZoneId.of("Asia/Shanghai");
+
     private final RegistrationStore store;
     private final ObjectProvider<MedicalRecordQueryApi> medicalRecords;
     private final ObjectProvider<PrescriptionQueryApi> prescriptions;
+    private final Clock clock;
 
+    @Autowired
     public EncounterService(
             RegistrationStore store,
             ObjectProvider<MedicalRecordQueryApi> medicalRecords,
             ObjectProvider<PrescriptionQueryApi> prescriptions) {
+        this(store, medicalRecords, prescriptions, Clock.system(HOSPITAL_ZONE));
+    }
+
+    EncounterService(
+            RegistrationStore store,
+            ObjectProvider<MedicalRecordQueryApi> medicalRecords,
+            ObjectProvider<PrescriptionQueryApi> prescriptions,
+            Clock clock) {
         this.store = store;
         this.medicalRecords = medicalRecords;
         this.prescriptions = prescriptions;
+        this.clock = clock;
     }
 
     @Override
@@ -84,6 +101,11 @@ public class EncounterService implements EncounterApi {
         var encounter = store.encounter(encounterId, true)
                 .orElseThrow(() -> new Failure(404, 10004, "就诊不存在"));
         authorizeDoctor(encounter);
+        // Only the first start of a WAITING encounter is date-limited. Replays and
+        // IN_PROGRESS encounters must remain usable across midnight.
+        if (encounter.status() == EncounterStatus.WAITING) {
+            validateStartDate(encounter);
+        }
         var claim = store.claimEncounterAction(encounterId, "startEncounter", idempotencyKey,
                 actionHash("startEncounter", encounterId));
         if (!claim.requestKey().equals(idempotencyKey)
@@ -154,7 +176,7 @@ public class EncounterService implements EncounterApi {
     }
 
     @Transactional(readOnly = true)
-    public PageResult<EncounterQueueItemDTO> list(String status, int pageNum, int pageSize) {
+    public PageResult<EncounterQueueItemDTO> list(String status, LocalDate visitDate, int pageNum, int pageSize) {
         if (pageNum < 1 || pageSize < 1 || pageSize > 100) {
             throw new Failure(400, 10001, "分页参数无效");
         }
@@ -168,10 +190,10 @@ public class EncounterService implements EncounterApi {
         }
         CurrentUserDTO user = currentUser();
         if (user.role() == Role.PATIENT && user.patientId() != null && user.patientId() > 0) {
-            return store.pageForPatient(user.patientId(), parsed, pageNum, pageSize);
+            return store.pageForPatient(user.patientId(), parsed, visitDate, pageNum, pageSize);
         }
         if (user.role() == Role.DOCTOR && user.doctorId() != null && user.doctorId() > 0) {
-            return store.pageForDoctor(user.doctorId(), parsed, pageNum, pageSize);
+            return store.pageForDoctor(user.doctorId(), parsed, visitDate, pageNum, pageSize);
         }
         throw new Failure(403, 20003, "当前身份无法查询就诊列表");
     }
@@ -204,6 +226,20 @@ public class EncounterService implements EncounterApi {
             throw new Failure(401, 20001, "请先登录");
         }
         return user;
+    }
+
+    private void validateStartDate(RegistrationStore.EncounterRow encounter) {
+        LocalDate visitDate = encounter.visitDate();
+        if (visitDate == null) {
+            throw new Failure(409, 10009, "就诊缺少出诊日期，不能开始接诊");
+        }
+        LocalDate today = LocalDate.now(clock);
+        if (visitDate.isBefore(today)) {
+            throw new Failure(409, 10009, "出诊日期已过，不能开始接诊");
+        }
+        if (visitDate.isAfter(today)) {
+            throw new Failure(409, 10009, "尚未到出诊日期，不能开始接诊");
+        }
     }
 
     private static void validateWrite(Long encounterId, String idempotencyKey) {
