@@ -28,6 +28,19 @@ export function displayStatus(visitDate: string, status: string): string {
   return status
 }
 
+// 与 displayStatus 一一对应的状态标签配色类（workspace.css 中定义公共 badge 样式）。
+export function statusBadgeClass(visitDate: string, status: string): string {
+  if (status === 'IN_PROGRESS') return 'badge-progress'
+  if (status === 'COMPLETED') return 'badge-done'
+  if (status === 'WAITING') {
+    const today = shanghaiToday()
+    if (visitDate < today) return 'badge-expired'
+    if (visitDate === today) return 'badge-waiting'
+    return 'badge-booked'
+  }
+  return 'badge'
+}
+
 // 仅"当天 + 候诊中"允许开始接诊；过去/未来的 WAITING 只作记录展示，已接诊记录不受影响。
 export function canStart(visitDate: string, status: string): boolean {
   return status === 'WAITING' && visitDate === shanghaiToday()

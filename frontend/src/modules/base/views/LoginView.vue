@@ -39,7 +39,7 @@ async function submit() {
     <section>
       <header>
         <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>东软云医院 · 云脑诊疗</h1>
+        <h1>云脑医疗</h1>
       </header>
       <p>患者登录后可导诊与挂号，医生登录后进入候诊工作台。</p>
       <div v-if="error" class="banner error" role="alert">{{ error }}</div>

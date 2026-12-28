@@ -6,6 +6,7 @@ import { isAxiosError } from 'axios'
 import { useAuthStore } from '../stores/auth'
 import { queries, type S } from '../api/queries'
 import { ageOf, genderLabel } from './format'
+import PageHeader from '../components/PageHeader.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -37,13 +38,11 @@ onMounted(async () => {
 
 <template>
   <main class="base">
-    <header>
-      <div class="line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>个人中心</h1>
-      </div>
-      <button @click="router.push('/patient/home')">返回首页</button>
-    </header>
+    <PageHeader title="个人中心" :user-name="profile?.name">
+      <template #actions>
+        <button @click="router.push('/patient/home')">返回首页</button>
+      </template>
+    </PageHeader>
 
     <div v-if="busy" class="banner" role="status">正在读取个人档案…</div>
     <div v-else-if="error" class="banner error" role="alert">{{ error }}</div>

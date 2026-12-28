@@ -8,6 +8,7 @@ import { isAxiosError } from 'axios'
 import { useAuthStore } from '../stores/auth'
 import { queries, type S } from '../api/queries'
 import { loadTriageSummary } from '../../../api/triageSummary'
+import PageHeader from '../components/PageHeader.vue'
 import { ageOf, canStart, displayStatus, genderLabel, shanghaiToday, slotText } from './format'
 
 const router = useRouter()
@@ -168,14 +169,11 @@ onMounted(async () => {
 
 <template>
   <main class="base">
-    <header>
-      <div class="line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>医生候诊工作台</h1>
-        <small v-if="doctorName">{{ doctorName }}</small>
-      </div>
-      <button @click="leave">退出登录</button>
-    </header>
+    <PageHeader title="医生候诊工作台" :user-name="doctorName">
+      <template #actions>
+        <button @click="leave">退出登录</button>
+      </template>
+    </PageHeader>
 
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
     <div v-else-if="notice" class="banner" role="status">{{ notice }}</div>

@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { queries, type S } from '../api/queries'
 import { REG_STATUS_LABEL, STATUS_LABEL, displayStatus } from './format'
+import PageHeader from '../components/PageHeader.vue'
 
 const props = defineProps<{ encounterId: string }>()
 const router = useRouter()
@@ -69,13 +70,11 @@ onMounted(load)
 
 <template>
   <main class="base">
-    <header>
-      <div class="line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>挂号详情</h1>
-      </div>
-      <button @click="router.push('/patient/visits')">返回我的就诊</button>
-    </header>
+    <PageHeader title="挂号详情">
+      <template #actions>
+        <button @click="router.push('/patient/visits')">返回我的就诊</button>
+      </template>
+    </PageHeader>
 
     <div v-if="busy" class="banner" role="status">正在读取就诊详情…</div>
     <div v-else-if="error" class="banner error" role="alert">{{ error }}</div>
