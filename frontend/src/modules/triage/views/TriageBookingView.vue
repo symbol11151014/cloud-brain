@@ -227,7 +227,7 @@
         <el-descriptions-item label="预约时段">{{ chosen ? (scheduleSessionLabel(chosen.schedule.scheduleId) || slotLabel(chosen.schedule.timeSlot)) : '—' }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ detail ? statusLabel(detail.status) : '—' }}</el-descriptions-item>
       </el-descriptions>
-      <p class="dialog-note">请按预约时间携带有效证件到院报到；如需改期，请提前取消后重新挂号。</p>
+      <p class="dialog-note">请按预约时间携带有效证件到院报到；如需改期，请联系医院工作人员或导诊台处理（线上暂不支持取消挂号）。</p>
       <template #footer>
         <el-button type="primary" @click="detailVisible = false">好的，我知道了</el-button>
       </template>
@@ -247,7 +247,9 @@ import {
   recommendDoctors,
   registerPatient,
   scheduleSessionLabel,
+  TriageApiError,
 } from '../api/triage'
+import { apiMessage } from '../utils/apiError'
 import type {
   BookingRequest,
   DepartmentDTO,
@@ -348,7 +350,7 @@ async function loadDepartments() {
           reason: '直接挂号 · 可预约',
         }))
   } catch (error) {
-    deptError.value = error instanceof Error ? error.message : '获取推荐科室失败'
+    deptError.value = apiMessage(error) || '获取推荐科室失败，请稍后重试'
   } finally {
     deptLoading.value = false
   }
@@ -385,7 +387,7 @@ async function loadDoctors() {
       // 直接挂号（无导诊会话）：走公共科室/医生/排班查询接口，不创建临时会话
       : await listPublicDoctorSchedules(pendingDepartmentId.value, visitDate.value)
   } catch (error) {
-    docError.value = error instanceof Error ? error.message : '获取推荐医生失败'
+    docError.value = apiMessage(error) || '获取推荐医生失败，请稍后重试'
   } finally {
     docLoading.value = false
   }
@@ -426,11 +428,20 @@ async function confirmBooking() {
     step.value = 3
     ElMessage.success('挂号成功')
   } catch (error) {
-    bookingError.value = error instanceof Error
-      ? error.message
-      : '号源可能已满，请重试或返回重新选择。'
-    // 失败保留 bookingKey；本次挂号重试复用同一个 Idempotency-Key。
+    // 区分号源已满（409/10009）与时段已截止（422/10022）：提示语不同，且号源状态已变化，
+    // 两种情况都自动回到选号步骤并刷新当前日期的排班，避免患者拿着过期号源反复重试。
+    const code = error instanceof TriageApiError ? error.code : 0
+    const CODE_HINTS: Record<number, string> = {
+      10009: '该时段号源已满，已为您刷新可预约时段，请重新选择。',
+      10022: '该时段已截止挂号，已为您刷新可预约时段，请选择其他日期或时段。',
+    }
+    const fallback = '号源状态可能已变化，请重试或返回重新选择。'
+    bookingError.value = CODE_HINTS[code] ?? (apiMessage(error) || fallback)
     ElMessage.error(bookingError.value)
+    if (code === 10009 || code === 10022) {
+      step.value = 1
+      await loadDoctors()
+    }
   } finally {
     booking.value = false
   }
@@ -473,80 +484,4 @@ function backToChat() {
 }
 </script>
 
-<style scoped>
-.booking-page {
-  --med-primary: #137c72;
-  --med-primary-dark: #0f635d;
-  --med-ink: #183b4b;
-  --med-muted: #718793;
-  --med-line: #e2eceb;
-  --med-soft: #f2f8f7;
-  --med-card-radius: 18px;
-  max-width: 58rem;
-  margin: 0 auto;
-  padding: 1.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.2rem;
-  color: var(--med-ink);
-}
-.page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
-.eyebrow { color: var(--med-primary); font-size: .76rem; font-weight: 700; letter-spacing: .08em; }
-.page-header h2 { margin: .25rem 0; font-size: 1.55rem; }
-.sub { margin: 0; color: var(--med-muted); font-size: .9rem; }
-.booking-alert { border-radius: 12px; }
-.booking-steps { margin: .25rem 0 .7rem; }
-.section-heading { display: flex; align-items: center; gap: .75rem; margin: .2rem 0 .6rem; }
-.section-heading > div:last-child { display: flex; flex-direction: column; gap: .2rem; }
-.section-heading span { color: var(--med-muted); font-size: .8rem; }
-.step-icon { width: 2.35rem; height: 2.35rem; display: grid; place-items: center; border-radius: 12px; color: var(--med-primary); background: var(--med-soft); font-size: .78rem; font-weight: 800; }
-.loading-area { min-height: 190px; }
-.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: .9rem; }
-.pick-card { border: 1px solid var(--med-line); border-radius: var(--med-card-radius); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease; }
-.pick-card:hover { transform: translateY(-2px); box-shadow: 0 10px 26px #193f4d10; }
-.department-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
-.department-icon { width: 2.6rem; height: 2.6rem; display: grid; place-items: center; border-radius: 14px; color: var(--med-primary); background: var(--med-soft); font-weight: 800; }
-.arrow-icon { color: #91aaa8; }
-.card-title { font-size: 1.05rem; }
-.description { min-height: 2.6rem; margin: .5rem 0; color: var(--med-muted); font-size: .84rem; line-height: 1.6; }
-.reason-line { margin-top: .7rem; }
-.filter-row { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin: .7rem 0; }
-.date-switch { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
-.doctor-list { display: grid; grid-template-columns: 1fr; gap: 1rem; }
-.doctor-group-card { border: 1px solid var(--med-line); border-radius: var(--med-card-radius); }
-.doctor-header { display: flex; align-items: center; gap: .6rem; padding-bottom: .6rem; border-bottom: 1px solid var(--med-line); }
-.doctor-avatar { flex: 0 0 2.6rem; width: 2.6rem; height: 2.6rem; display: grid; place-items: center; border-radius: 50%; color: var(--med-primary-dark); background: #e5f2ef; font-weight: 700; }
-.doctor-info { display: flex; flex: 1; flex-direction: column; gap: .2rem; }
-.doctor-info b { font-size: 1rem; }
-.doctor-info span { color: var(--med-muted); font-size: .78rem; }
-.session-list { display: flex; flex-direction: column; }
-.session-row { display: flex; align-items: center; gap: .8rem; padding: .65rem .2rem; border-bottom: 1px dashed var(--med-line); }
-.session-row:last-child { border-bottom: none; }
-.session-info { display: flex; flex: 1; flex-direction: column; gap: .15rem; min-width: 13rem; }
-.session-name { font-weight: 600; font-size: .9rem; }
-.session-date { color: var(--med-muted); font-size: .76rem; }
-.confirm-card, .receipt-card { width: 100%; max-width: 38rem; margin: 0 auto; border: 1px solid var(--med-line); border-radius: var(--med-card-radius); }
-.all-dept-collapse { margin-top: .9rem; border: 1px solid var(--med-line); border-radius: 14px; background: white; --el-collapse-border-color: var(--med-line); }
-.all-dept-collapse :deep(.el-collapse-item__header) { padding: 0 .9rem; color: var(--med-primary-dark); font-weight: 600; }
-.all-dept-collapse :deep(.el-collapse-item__content) { padding: .4rem .9rem 1rem; }
-.all-dept-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .5rem; }
-.all-dept-item { display: flex; flex-direction: column; gap: .25rem; padding: .6rem .7rem; border: 1px solid var(--med-line); border-radius: 10px; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
-.all-dept-item:hover { border-color: var(--med-primary); background: var(--med-soft); }
-.all-dept-item b { font-size: .9rem; }
-.all-dept-item span { color: var(--med-muted); font-size: .74rem; line-height: 1.5; }
-.all-dept-note { margin: .7rem 0 0; color: var(--med-muted); font-size: .74rem; }
-.confirm-note { margin: .8rem 0; color: var(--med-muted); font-size: .82rem; }
-.dialog-note { margin: .9rem 0 0; color: var(--med-muted); font-size: .8rem; line-height: 1.6; }
-.confirm-actions, .receipt-actions { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1rem; }
-.error-actions { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
-.success-section { padding: .5rem 0; }
-.receipt-actions { justify-content: center; }
-@media (max-width: 640px) {
-  .booking-page { padding: 1rem; }
-  .page-header { align-items: flex-start; }
-  .filter-row { align-items: flex-start; flex-direction: column; }
-  .filter-row .el-date-editor { width: 100%; }
-  .date-switch { width: 100%; }
-  .error-actions { align-items: flex-start; flex-direction: column; }
-}
-</style>
+<style scoped src="../styles/triage-booking.css"></style>
