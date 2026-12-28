@@ -1,12 +1,15 @@
 <template>
   <div class="triage-page">
     <header class="page-header">
-      <div>
-        <div class="eyebrow">在线分诊 · 智能辅助</div>
-        <h2>AI 智能导诊</h2>
-        <p class="sub">描述您的不适，我会协助整理症状并提供就诊科室参考</p>
+      <div class="header-line">
+        <div class="brand"><span aria-hidden="true">医</span></div>
+        <div class="header-title">
+          <h1>云脑医疗 · AI 智能导诊</h1>
+          <p class="sub">描述您的不适，我会协助整理症状并提供就诊科室参考</p>
+        </div>
       </div>
       <div class="header-actions">
+        <span class="user-pill">患者 {{ auth.user?.patientId || '—' }}</span>
         <el-button :disabled="sending" @click="newSession">新建会话</el-button>
         <el-button type="danger" plain :disabled="sending" @click="logout">退出登录</el-button>
       </div>
