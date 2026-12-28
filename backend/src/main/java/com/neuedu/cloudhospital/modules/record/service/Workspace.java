@@ -197,6 +197,7 @@ public record Workspace(RecordAccess access,RecordMapper db,WorkspaceMapper stor
             if(ex.status!=409) throw ex;
             issues.add(new Issue("BLOCK","sources",ex.getMessage()));
         }
+        issues.addAll(documentChecks(r));
         var report=ai.inspect(r,db.profile(s.patientId()),List.of(),manual);
         for(String flag:report.findings()) {
             String f=flag.startsWith("主诉")?"chiefComplaint":flag.startsWith("现病史")?"presentIllness":
@@ -225,7 +226,32 @@ public record Workspace(RecordAccess access,RecordMapper db,WorkspaceMapper stor
             return d.batch();
         });
     }
+    // 模板占位符不能进入归档。只检查文书完整性，不替代医生判断临床数值。
+    static List<Issue> documentChecks(RecordResult r) {
+        var c=r.clinicalInfo();
+        var issues=new ArrayList<Issue>();
+        var fields=new LinkedHashMap<String,String>();
+        fields.put("chiefComplaint",c.chiefComplaint());
+        fields.put("presentIllness",c.presentIllness());
+        fields.put("physicalExamination",c.physicalExamination());
+        fields.put("treatmentHistory",c.treatmentHistory());
+        fields.put("assessment",r.assessment());
+        fields.forEach((field,value)->{
+            if(value!=null && value.contains("【待填写】"))
+                issues.add(new Issue("BLOCK",field,"模板仍有【待填写】内容，请补全或删除不适用栏目"));
+        });
+        var unique=new HashSet<String>();
+        if(c.vitalSigns()!=null) for(var sign:c.vitalSigns()) {
+            String name=Objects.toString(sign.name(),"").strip().toLowerCase(Locale.ROOT);
+            if(!name.isEmpty() && !unique.add(name)) {
+                issues.add(new Issue("RISK","vitalSigns","存在同名体征，请核对是否重复录入或注明测量时间"));
+                break;
+            }
+        }
+        return issues;
+    }
     public void reviewed(RecordResult r) {
+        check(documentChecks(r).stream().noneMatch(i->"BLOCK".equals(i.level())),"模板仍有未填写内容");
         var e=active(r.summary().encounterId());
         var src=source(e);
         baseline(e,r,src);

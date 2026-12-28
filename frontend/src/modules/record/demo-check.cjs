@@ -19,7 +19,7 @@ async function verify(){
       assert.equal(r.status(),200)
     }
     await p.goto(root+path)
-    await seen('本次无导诊摘要')
+    await seen('准备资料')
     await p.getByPlaceholder('病历关键词').fill('上次门诊记录')
     await click('检索归档记录')
     await p.getByRole('button',{name:/虚构复诊示例/}).first().click()

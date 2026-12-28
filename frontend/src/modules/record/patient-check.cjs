@@ -14,6 +14,8 @@ async function run() {
   const browser = await chromium.launch({ channel: 'msedge' })
   try {
     const p = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    // 仅在隔离的浏览器上下文模拟已登录状态。下方拦截全部请求，不向真实服务发送令牌。
+    await p.addInitScript(() => localStorage.setItem('cloud-hospital-access-token', 'record-test'))
     p.setDefaultTimeout(4000)
     const details = []
     let slow = false
@@ -22,6 +24,7 @@ async function run() {
       const name = url.pathname
       const reply = data => route.fulfill({ json: { code: 0, data } })
       if (name === '/record') return route.fulfill({ path: path.join(dist,'index.html') })
+      if (name === '/record-demo/mode') return route.fulfill({ json: {mode:'mock'} })
       if (name.startsWith('/assets/')) return route.fulfill({ path: path.join(dist,name) })
       if (name === '/api/v1/auth/me') return reply({ role: 'PATIENT', patientId: '101' })
       if (name === '/api/v1/records') {
@@ -41,6 +44,8 @@ async function run() {
     const select = id => p.locator('.row').filter({hasText:'就诊 '+id}).click()
     await open('?encounterId='+large)
     await seen('虚构内容92')
+    if (process.env.T43_SHOTS) await p.screenshot({path:process.env.T43_SHOTS+'/patient.png'})
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), true)
     assert.equal(await p.locator('.row').count(),3)
     assert.deepEqual(details,['92'])
     await select('601')

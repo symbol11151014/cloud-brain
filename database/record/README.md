@@ -107,17 +107,44 @@ SOURCE database/record/004_workspace.sql
 Set-Location frontend
 pnpm install --frozen-lockfile
 pnpm check
-pnpm build
+pnpm typecheck
+node src/modules/record/build-demo.mjs
 Set-Location ../backend
 $env:DB_URL='jdbc:mysql://127.0.0.1:3306/t43_demo?serverTimezone=Asia/Shanghai'
 $env:DB_USERNAME=Read-Host '演示库账号'
 $env:DB_PASSWORD=[Net.NetworkCredential]::new('',(Read-Host '演示库密码' -AsSecureString)).Password
 $env:T43_DEMO='true'
+$env:JWT_SECRET=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')
 .\mvnw.cmd "-Dtest=RecordDemoTest" test
 ```
 
-3. 看到 T4-3 demo ready 后，访问 [离线控制台](http://127.0.0.1:18043/record-demo)，点击进入工作台。使用 127.0.0.1，演示入口会拒绝其他 Host。601 有模拟处方，602 无处方，其他新编号可重复练习。各编号都对应虚构患者 101。若显示已归档，可使用未用过的编号。
+3. 看到 T4-3 demo ready 后，打开[演示首页](http://127.0.0.1:18043/record-demo)，点击「开始写病历」，自动准备虚构患者 101 和已确认的示例处方。仅支持本机 127.0.0.1。
 4. 选择常规初诊、复诊随访，或只输入医生意图。执行成功后录入主诉与现病史，生成记录并采纳，逐项核对结构化字段。保存版本，执行分级质检，填写风险理由，勾选审核并确认归档。从左侧列表检查只读快照。模拟规则仅处理预设流程、复诊关键词及分节文本。
+
+### 独立演示接入 DeepSeek
+
+先按上文初始化本机 MySQL 8.4 的 `t43_demo` 并安装前端依赖。关闭占用 18043 的旧演示。在仓库根目录打开新的 PowerShell 窗口运行以下命令，按提示输入数据库密码和 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。已有 `RECORD_AI_API_KEY` 时直接使用它。
+
+```powershell
+.\database\record\local\start-deepseek.ps1 -User root -Port 3306
+```
+
+默认使用 `deepseek-flash`。可加 `-Model deepseek-v4-pro`。看到 `mode=deepseek` 后打开 [演示页](http://127.0.0.1:18043/record-demo)。页面标签仅表示配置模式。填入虚构示例并生成记录，即可验证真实模型调用。相关内容会发送给 DeepSeek，可能产生费用。禁止使用真实患者信息。在线启动不会自动创建历史样例 600，若需要可先运行一次离线演示。模型故障不会静默降级。
+
+停止后按上文普通演示命令重启即恢复离线。独立演示由 `T43_DEMO_AI` 单独控制，默认 mock。正式联调继续使用 `RECORD_AI_MODE`，不要启动演示测试服务。
+
+### 现场展示建议
+
+演示构建写入 `frontend/dist-record`，只供测试后端使用。联合部署仍用 `pnpm build` 生成的 `frontend/dist`。请勿混用或提交构建产物。依赖需提前安装。演示结束后关闭专用终端，避免继续使用测试环境变量。
+
+1. 点击「开始写病历」，跟随绿色提示。找不到控件可点「定位这一步」。
+2. 选择复诊随访、执行流程，点「填入虚构示例」。只在独立演示且临床表单为空时可填入。手动检查资料，再从底栏生成记录，右侧采纳后提取。核对每一项差异，确认无误再保存。
+3. 分级质检后由医生复核，确认归档、下载 PDF，再完成就诊。想展示异常恢复时，质检前在右上角「模拟异常」中选择下次质检超时，或在完成就诊前模拟一次失败。重试完成就诊无需重新归档。
+4. 再演示时点「返回首页」→「开始写病历」。原病历仍保留。
+
+在装有 Playwright 和 Edge 的电脑上，可在仓库根目录运行 `node frontend/src/modules/record/presentation-check.cjs` 验证示例流程。测试使用本机演示服务，会新增虚构就诊数据。
+
+详见[图解说明书](./病历助手使用说明.html)。
 
 ## 三组联合开发
 

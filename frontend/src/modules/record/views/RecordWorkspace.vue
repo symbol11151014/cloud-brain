@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import Icon from '../components/ClinicalIcon.vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { records, desk, type Content, type Citation, type State, type Report, type Source, type EventRow, type S, type Revision, type HistoryDigest } from '../api/records'
 import RevisionCompare from '../components/RevisionCompare.vue'
+import WritingLibrary from '../components/WritingLibrary.vue'
+import ArchivePrint from '../components/ArchivePrint.vue'
 
 const route = useRoute()
 const router = useRouter()
 const drawer=ref<'history'|'tools'>()
-const demo=location.host==='127.0.0.1:18043'
+const example = inject<Omit<S['ClinicalInfoDTO'], 'encounterId'>>('t43-example')
+const demoOnline = inject('t43-mode') === 'deepseek'
+const demoOptions = inject<Component>('t43-options')
 // 输入框里的编号可以随时改动。实际读写使用载入成功后的 visit，避免误写到别的就诊。
 const entered = ref(String(route.query.encounterId || ''))
 const user = ref<S['CurrentUserDTO']>()
@@ -30,7 +35,7 @@ watch(displayed, () => { versions.value = undefined })
 const dx = ref<S['DiagnosisDTO'][]>([])
 const rx = ref<S['PrescriptionDTO'][]>([])
 const intent = ref('')
-const rule = ref('STANDARD')
+const rule = ref(example ? 'FOLLOW_UP' : 'STANDARD')
 const clinical = ref<S['ClinicalInfoDTO']>({ encounterId: '', chiefComplaint: '', presentIllness: '' })
 const assessment = ref('')
 const saved = ref('')
@@ -161,7 +166,7 @@ async function load() {
   user.value = undefined
   digest.value = undefined
   intent.value = ''
-  rule.value = 'STANDARD'
+  rule.value = example ? 'FOLLOW_UP' : 'STANDARD'
   patientReady.value = false
   history.value = []
   assessment.value = ''
@@ -198,7 +203,7 @@ async function load() {
     clinical.value = { encounterId: e.encounterId, chiefComplaint: '', presentIllness: '' }
     const summary = await records.triage(e.encounterId)
     if (summary) clinical.value.chiefComplaint = summary.chiefComplaint
-    notice.value = summary ? '已预填导诊主诉，请医生核对并补录现病史。' : '本次无导诊摘要，请手动填写。'
+    notice.value = summary ? '已预填导诊主诉，请医生核对并补录现病史。' : example ? '' : '本次无导诊摘要，请手动填写。'
     saved.value = fingerprint.value
   }
   profile.value = p
@@ -248,6 +253,13 @@ async function generate() {
   notice.value = '请在辅助面板核对后采纳原文。'
 }
 const labels = {chiefComplaint:'主诉', presentIllness:'现病史', treatmentHistory:'治疗情况', physicalExamination:'体格检查'}
+// 仅独立入口提供虚构病例。填写后仍走正常暂存、审核和归档流程。
+const canFill = computed(() => example && !record.value && !incoming.value && !frozen.value &&
+  !assessment.value && !clinical.value.vitalSigns?.length && !fields.some(f => clinical.value[f]))
+function fillExample() {
+  if (!canFill.value || !example) return
+  clinical.value = { ...structuredClone(example), encounterId: vid() }
+}
 type Field = keyof typeof labels
 const fields = Object.keys(labels) as Field[]
 
@@ -452,9 +464,25 @@ const canApprove=computed(()=>!!report.value && report.value.issues.every((x,i)=
   x.level==='TIP' || (x.level==='RISK' && reasons.value[i]?.trim())))
 const filters=ref({start:'',end:'',word:'',diagnosis:'',page:1})
 const matches=ref<S['RecordResult'][]>([])
+const searchDone=ref(false)
+watch(()=>[filters.value.start,filters.value.end,filters.value.word,filters.value.diagnosis,visit.value?.encounterId],()=>{
+  filters.value.page=1
+  searchDone.value=false
+  matches.value=[]
+})
+function recent(days:number) {
+  const date = (offset:number)=>new Date(Date.now()+8*3600000-offset*86400000).toISOString().slice(0,10)
+  filters.value.start=date(days-1)
+  filters.value.end=date(0)
+}
 async function search(page=1){
-  filters.value.page=page
-  matches.value=await desk.search(vid(),filters.value)
+  const f=filters.value
+  if(f.start && f.end && f.start>f.end) throw new Error('开始日期不能晚于结束日期')
+  const result=await desk.search(vid(),{...f,word:f.word.trim(),diagnosis:f.diagnosis.trim(),page})
+  if(!result.length && page>1){notice.value='已到最后一页';return}
+  f.page=page
+  matches.value=result
+  searchDone.value=true
   if(!matches.value.length) notice.value="没有符合条件的归档病历"
 }
 function cite(field:Field){
@@ -466,6 +494,21 @@ function cite(field:Field){
 }
 const events=ref<EventRow[]>([])
 const action=ref(''), outcome=ref('')
+const traceFilter=ref('')
+const visibleEvents=computed(()=>events.value.filter(e=>!traceFilter.value ||
+  [e.trace,e.actor,e.fields,e.action].some(x=>x?.toLowerCase().includes(traceFilter.value.toLowerCase()))))
+watch([action,outcome,()=>visit.value?.encounterId],()=>{ events.value=[];traceFilter.value='' })
+function insertText(field:Field|'assessment',text:string) {
+  if(frozen.value || busy.value || incoming.value || preview.value) return
+  const updated=[current(field),text].filter(Boolean).join('\n')
+  if(field==='assessment') {
+    if(updated.length>16000){error.value='追加后诊疗意见超过长度限制';return}
+    assessment.value=updated
+  } else clinical.value[field]=updated
+  suggestions.value=suggestions.value.filter(s=>s.field!==field)
+  notice.value='已追加，请补全模板并核对内容'
+  focus(field)
+}
 async function audit(more=false){
   const rows=await desk.events(vid(),{action:action.value,result:outcome.value,before:more?events.value.at(-1)?.id:undefined})
   events.value=more?[...events.value,...rows]:rows
@@ -519,6 +562,38 @@ async function completeEncounter() {
     throw cause
   }
 }
+// 演示引导只定位已有控件。采纳、复核和归档仍由医生操作，沿用联调接口。
+const guide = computed(() => {
+  if (!example || !visit.value || preview.value || !doctor.value) return
+  if (incoming.value) return ['恢复草稿','先比较服务器暂存，选择合并或放弃。','.restore']
+  if (ownArchive.value) return visit.value.status === 'COMPLETED'
+    ? ['本次就诊已完成','现在可以下载 PDF，也可以返回首页再演示一次。','.download']
+    : ['最后一步','病历已归档。点击「完成就诊」，在弹窗里确认。','.finish']
+  if (frozen.value) return
+  if (suggestions.value.length) return ['核对建议','对照原文，逐条点击「采纳」或「略过」。','.suggest']
+  if (!record.value && flow.value?.status !== 'SUCCEEDED')
+    return ['1 / 3　准备资料','点击「执行流程」，读取本次就诊资料。','.workflow']
+  if (canFill.value) return ['1 / 3　准备资料','点击「填入虚构示例」，无需自己编写病情。','.sample']
+  if (!clinical.value.chiefComplaint?.trim() || !clinical.value.presentIllness?.trim())
+    return ['1 / 3　准备资料','请补全主诉和现病史。','#emr-chiefComplaint']
+  if (!assessment.value.trim()) return record.value
+    ? ['2 / 3　核对病历','请补写诊疗意见。','#emr-assessment']
+    : ['2 / 3　生成病历','核对资料后，点击底部「生成诊疗记录」。','.generate']
+  if (!record.value || dirty.value) return ['2 / 3　核对病历','核对诊疗意见，可点「从当前原文提取」。确认后点底部「保存版本」。','#emr-assessment']
+  if (!report.value) return ['3 / 3　质检归档','点击「分级质检」，检查刚保存的病历。','.quality']
+  if (!canApprove.value) return ['3 / 3　质检归档','处理阻断项，填写每条「需复核」的理由。修改正文后请重新保存并质检。','.quality']
+  return reviewed.value ? ['3 / 3　质检归档','点击「确认归档」。归档后无法修改，请再次核对。','.archive']
+    : ['3 / 3　质检归档','核对质检结果、诊断与处方后，勾选「我已核对」。','.confirm']
+})
+async function locateStep() {
+  const selector = guide.value?.[2]
+  if (!selector) return
+  drawer.value = selector === '.suggest' ? 'tools' : undefined
+  await nextTick()
+  const target = document.querySelector<HTMLElement>('.emr ' + selector)
+  target?.scrollIntoView({block:'center'})
+  target?.animate([{outline:'3px solid #008a7b'},{outline:'3px solid transparent'}],1500)
+}
 onMounted(() => run(load))
 </script>
 
@@ -526,17 +601,24 @@ onMounted(() => run(load))
   <main class="emr" :aria-busy="busy || locating" :class="{ patient: patientReady && preview }">
     <header>
 
-      <div class="brand"><span>✚</span><div><small>云脑诊疗　/　门诊工作台</small><h1>病历助手</h1></div></div>
-      <div v-if="visit" class="identity">
-        <strong>患者 {{ visit.patientId }}</strong> · 接诊医生 {{ visit.doctorId }} · {{ visit.status==='IN_PROGRESS'?'接诊中':visit.status==='COMPLETED'?'已完成':visit.status }}
-        <small v-if="demo" class="demo">离线演示 · 虚构数据</small>
-      </div>
-      <form v-if="!user || doctor" @submit.prevent="run(load)">
+      <div class="brand"><span><Icon name="brand"/></span><b>云脑医院</b><h1>{{ patientReady ? '门诊病历查询' : '门诊病历助手' }}</h1></div>
+      <small v-if="example" class="demo">{{ demoOnline ? 'DeepSeek 在线模式 · 仅限虚构资料' : '离线演示 · 虚构数据' }}</small>
+      <component v-if="demoOptions && visit" :is="demoOptions" :id="visit.encounterId" :disabled="busy" />
+      <form v-else-if="!user || doctor" @submit.prevent="run(load)">
         <input :disabled="busy" v-model.trim="entered" aria-label="就诊编号" placeholder="输入就诊编号" inputmode="numeric">
         <button class="primary" :disabled="busy">载入就诊</button>
       </form>
     </header>
-    <p v-if="busy || locating || error || notice" class="banner" :class="{ error }" role="status">
+    <div class="guide" v-if="guide">
+      <b>{{ guide[0] }}</b><span>{{ guide[1] }}</span>
+      <button :disabled="busy" @click="locateStep">定位这一步 ↓</button>
+    </div>
+    <div v-if="visit" class="identity">
+      <strong><Icon name="person"/>患者 {{ visit.patientId }}</strong>
+      <span>就诊编号　{{ visit.encounterId }}</span><span>接诊医生　{{ visit.doctorId }}</span>
+      <b>{{ visit.status==='IN_PROGRESS'?'接诊中':visit.status==='COMPLETED'?'已完成':visit.status }}</b>
+    </div>
+    <p v-if="busy || locating || error || notice" class="banner" :class="{ error, guided:guide }" role="status">
       {{ busy || locating ? '正在处理，请稍候…' : error || notice }}
     </p>
     <div class="mobile" v-if="doctor && visit">
@@ -549,9 +631,9 @@ onMounted(() => run(load))
       <aside :class="{side:doctor && visit,opened:drawer==='history'}">
         <button v-if="drawer" class="mobile" @click="drawer=undefined">关闭资料</button>
         <section v-if="visit && profile">
-          <small>本次就诊 #{{ visit.encounterId }}</small><h2>患者 {{ visit.patientId }}</h2>
+          <h2><Icon name="person"/>患者资料</h2>
           <h3>既往史</h3>{{ profile.pastHistory || '未提供' }}
-          <h3>过敏史</h3>{{ values(profile.allergies) }}
+          <div class="allergy"><h3>过敏史</h3>{{ values(profile.allergies) }}</div>
           <h3>当前用药</h3>{{ values(profile.currentMedications) }}
           <h3 v-if="doctor">既往归档病历 · 最近 5 份</h3>
           <button v-if="doctor" :disabled="busy" @click="run(summarize)">{{ digest ? '刷新历史摘要' : '生成历史摘要' }}</button>
@@ -565,18 +647,23 @@ onMounted(() => run(load))
           </template>
         </section>
         <section v-if="doctor && visit">
-          <h2>历史检索</h2>
+          <h2><Icon name="history"/>历史检索</h2>
+          <fieldset :disabled="busy">
+          <button @click="recent(30)">近30天</button> <button @click="recent(90)">近90天</button>
+          <button @click="filters={start:'',end:'',word:'',diagnosis:'',page:1};matches=[];searchDone=false">清空</button>
           <input type="date" v-model="filters.start" aria-label="起始日期">
           <input type="date" v-model="filters.end" aria-label="结束日期">
-          <input v-model="filters.diagnosis" placeholder="诊断名称">
-          <input v-model="filters.word" placeholder="病历关键词">
+          <input v-model="filters.diagnosis" maxlength="100" placeholder="诊断名称" @keyup.enter="run(()=>search())">
+          <input v-model="filters.word" maxlength="100" placeholder="病历关键词" @keyup.enter="run(()=>search())">
           <button class="row" :disabled="busy" @click="run(()=>search())">检索归档记录</button>
-          <button v-for="row in matches" class="row" :disabled="busy" @click="preview=row">{{ row.summary.archivedAt?.slice(0,10) }} · {{ row.clinicalInfo.chiefComplaint }}</button>
+          <small v-if="searchDone">第 {{ filters.page }} 页 · 本页 {{ matches.length }} 份</small>
+          <button v-for="row in matches" class="row" :key="row.summary.recordId" :disabled="busy" @click="preview=row">{{ row.summary.archivedAt?.slice(0,10) }} · {{ row.clinicalInfo.chiefComplaint }}<br>{{ names(row.diagnoses) }}</button>
           <button v-if="filters.page>1" :disabled="busy" @click="run(()=>search(filters.page-1))">上一页</button>
           <button v-if="matches.length===10" :disabled="busy" @click="run(()=>search(filters.page+1))">下一页</button>
+          </fieldset>
         </section>
         <section>
-          <h2>病历列表 <small>{{ history.length }} 份</small></h2>
+          <h2><Icon name="file"/>病历列表 <small>{{ history.length }} 份</small></h2>
           <p v-if="!history.length">暂无可显示病历</p>
           <button v-for="row in history" :key="row.recordId" class="row" :disabled="busy"
             :aria-current="preview?.summary.recordId === row.recordId ? 'true' : undefined"
@@ -591,32 +678,39 @@ onMounted(() => run(load))
           <h2>病历已归档 · 就诊 #{{ visit.encounterId }}</h2>
           <template v-if="visit.status === 'IN_PROGRESS'">
             <p v-if="completionFailed">暂未确认就诊完成。归档结果已保留，重试只会提交完成就诊请求。</p>
-            <button class="primary" :disabled="busy" @click="run(completeEncounter)">
+            <button class="primary finish" :disabled="busy" @click="run(completeEncounter)">
               {{ completionFailed ? '重试完成就诊' : '完成就诊' }}
             </button>
           </template>
           <strong v-else-if="visit.status === 'COMPLETED'">就诊已完成</strong>
         </section>
-        <section v-if="displayed && (doctor || displayed.summary.status === 'ARCHIVED')">
+        <section v-if="displayed && doctor">
           <div class="actions">
-            <button v-if="doctor" :disabled="busy" @click="run(compare)">{{ versions ? '收起对比' : '对比已保存版本' }}</button>
-            <button v-if="displayed.summary.status === 'ARCHIVED'" :disabled="busy"
+            <button :disabled="busy" @click="run(compare)">{{ versions ? '收起对比' : '对比已保存版本' }}</button>
+            <ArchivePrint v-if="displayed.summary.status==='ARCHIVED'" :key="displayed.summary.recordId" :record="displayed" />
+            <button class="download" v-if="displayed.summary.status === 'ARCHIVED'" :disabled="busy"
               @click="run(() => records.exportPdf(displayed!.summary.recordId))">下载 PDF 供打印</button>
           </div>
           <RevisionCompare v-if="versions" :versions="versions" />
         </section>
-        <section v-if="preview">
-          <button class="close" :disabled="busy" @click="selectRecord()">关闭预览</button>
+        <section v-if="preview" class="paper">
+          <div class="paper-actions">
+            <ArchivePrint v-if="patientReady && preview.summary.status==='ARCHIVED'" :key="preview.summary.recordId" :record="preview" />
+            <button v-if="patientReady && preview.summary.status === 'ARCHIVED'" :disabled="busy"
+              @click="run(() => records.exportPdf(preview!.summary.recordId))">下载 PDF 供打印</button>
+            <button :disabled="busy" @click="selectRecord()">关闭预览</button>
+          </div>
           <small v-if="patientReady">就诊 {{ preview.summary.encounterId }} · 已归档</small>
           <h2>病历 #{{ preview.summary.recordId }} · 第 {{ preview.summary.version }} 版</h2>
           <p>主诉　{{ preview.clinicalInfo.chiefComplaint }}</p>
-          <p>现病史　{{ preview.clinicalInfo.presentIllness }}</p>
+          <p>现病史　{{ preview.clinicalInfo.presentIllness || '未提供' }}</p>
           <p>治疗情况　{{ preview.clinicalInfo.treatmentHistory || '未提供' }}</p>
           <p>体格检查　{{ preview.clinicalInfo.physicalExamination || '未提供' }}</p>
           <p v-for="v in preview.clinicalInfo.vitalSigns">{{ v.name }}　{{ v.value }} {{ v.unit }}</p>
-          <strong>{{ names(preview.diagnoses) }}</strong>
+          <h3>诊断</h3><strong>{{ names(preview.diagnoses) }}</strong>
+          <h3>处方记录</h3><p v-if="!preview.prescriptions?.length">暂无已确认处方</p>
           <p v-for="line in meds(preview.prescriptions)">{{ line }}</p>
-          <pre>{{ preview.assessment }}</pre>
+          <h3>诊疗意见</h3><pre>{{ preview.assessment }}</pre>
           <template v-if="doctor && visit && preview.summary.encounterId!==visit.encounterId && preview.summary.status==='ARCHIVED'">
             <h3>跨次对比 · 历史 / 本次</h3>
             <div v-for="f in fields" class="event"><strong>{{ labels[f] }}</strong>
@@ -630,7 +724,7 @@ onMounted(() => run(load))
           <p>{{ user?.role === 'PATIENT' ? '点击列表中的已归档病历查看详情。' : '载入接诊中的就诊编号，即可开始记录。' }}</p>
         </section>
         <template v-else-if="!frozen || record">
-          <nav><span v-for="(label,i) in ['诊疗流程','临床资料','生成记录','审核归档']" :class="{ active: step >= i }">0{{ i+1 }}　{{ label }}</span></nav>
+          <nav aria-label="病历进度"><span v-for="(label,i) in ['诊疗流程','临床资料','生成记录','审核归档']" :class="{ active: step >= i }" :aria-current="step===i?'step':undefined"><b>{{ i+1 }}</b>{{ label }}</span></nav>
           <!-- 请求处理中或病历锁定时禁用编辑区，服务端仍会独立校验权限和状态。 -->
           <section v-if="incoming" class="restore">
             <h2>服务器有另一份内容 · {{ incoming.copy.savedAt }}</h2>
@@ -652,24 +746,27 @@ onMounted(() => run(load))
             </div>
           </section>
           <fieldset :disabled="busy || frozen || !!incoming">
+            <WritingLibrary v-if="!frozen && doctor" :key="visit.doctorId" :doctor="visit.doctorId" @insert="insertText"/>
             <section v-if="!record">
-              <h2>诊疗流程</h2>
+              <h2><Icon name="flow"/>诊疗流程</h2>
               <div v-if="!flow || flow.status === 'FAILED'" class="grid">
                 <label>预设规则<select v-model="rule" :disabled="!!intent.trim()"><option value="STANDARD">常规初诊</option><option value="FOLLOW_UP">复诊随访</option></select></label>
                 <label>或输入医生意图<input v-model="intent" placeholder="例如，复诊并回顾历史病历"></label>
               </div>
-              <p v-if="flow">{{ flow.steps.join(' → ') }} · {{ flow.status }}</p>
-              <button v-if="flow?.status !== 'SUCCEEDED'" @click="run(execute)">{{ flow?.status === 'RUNNING' ? '刷新进度' : '执行流程' }}</button>
+              <p v-if="flow">{{ flow.steps.join(' → ') }} · {{ flow.status === 'SUCCEEDED' ? '已完成' : flow.status === 'FAILED' ? '执行失败' : flow.status === 'RUNNING' ? '执行中' : '待执行' }}</p>
+              <button class="workflow" v-if="flow?.status !== 'SUCCEEDED'" @click="run(execute)">{{ flow?.status === 'RUNNING' ? '刷新进度' : '执行流程' }}</button>
             </section>
             <section>
-              <h2>临床资料 <small v-if="frozen">{{ record?.summary.status === 'ARCHIVED' ? '已归档' : '当前就诊不可编辑' }} · 只读</small></h2>
+              <h2><Icon name="pulse"/>临床资料 <small v-if="frozen">{{ record?.summary.status === 'ARCHIVED' ? '已归档' : '当前就诊不可编辑' }} · 只读</small>
+                <button class="sample" v-if="canFill" @click="fillExample">填入虚构示例</button>
+              </h2>
               <div class="grid">
                 <label>主诉 *<textarea id="emr-chiefComplaint" v-model="clinical.chiefComplaint" placeholder="症状及持续时间" /></label>
                 <label>现病史 *<textarea id="emr-presentIllness" v-model="clinical.presentIllness" placeholder="由医生核对并补录" /></label>
                 <label>现病治疗情况<textarea id="emr-treatmentHistory" v-model="clinical.treatmentHistory" /></label>
                 <label>体格检查<textarea id="emr-physicalExamination" v-model="clinical.physicalExamination" /></label>
               </div>
-              <div v-for="(v,i) in clinical.vitalSigns" class="line">
+              <div v-for="(v,i) in clinical.vitalSigns" class="line" :id="i===0?'emr-vitalSigns':undefined" tabindex="-1">
                 <input v-model="v.name" placeholder="体征项目"><input v-model="v.value" placeholder="数值">
                 <input v-model="v.unit" placeholder="单位"><button @click="clinical.vitalSigns?.splice(i,1)">移除</button>
               </div>
@@ -678,12 +775,9 @@ onMounted(() => run(load))
               <h3>已确认处方</h3>
               <div v-for="line in meds(rx)">{{ line }}</div>
               <span v-if="!(rx).length">暂无已确认处方</span>
-              <div class="actions" v-if="!record">
-                <button class="primary" :disabled="flow?.status !== 'SUCCEEDED'" @click="run(generate)">{{ note ? '重新生成' : '生成诊疗记录' }}</button>
-              </div>
             </section>
             <section>
-              <h2>诊疗意见 <small>可直接手写或采纳生成的原文</small></h2>
+              <h2><Icon name="file"/>诊疗意见 <small>可直接手写或采纳生成的原文</small></h2>
               <textarea class="large" id="emr-assessment" maxlength="16000" v-model="assessment" aria-label="诊疗意见" />
               <div class="actions" v-if="!frozen">
                 <button :disabled="!assessment.trim()" @click="run(extract)">从当前原文提取</button>
@@ -691,8 +785,8 @@ onMounted(() => run(load))
               </div>
             </section>
             <section v-if="record && !frozen">
-              <h2>归档前质检</h2>
-              <button :disabled="dirty" @click="run(()=>checkQuality())">分级质检</button>
+              <h2><Icon name="check"/>归档前质检</h2>
+              <button class="quality" :disabled="dirty" @click="run(()=>checkQuality())">分级质检</button>
               <button :disabled="dirty" @click="run(()=>checkQuality(true))">人工接管</button>
               <p v-if="dirty">请先保存正式版本。</p>
               <template v-if="report">
@@ -709,8 +803,9 @@ onMounted(() => run(load))
               <small role="status">{{ syncStatus || '已载入' }} · V{{ version() }} {{ dirty?'· 未正式保存':'' }}</small>
               <div class="actions">
                 <button v-if="unsynced" :disabled="working" @click="run(()=>flush())">立即暂存</button>
+                <button v-if="!record" class="primary generate" :disabled="flow?.status !== 'SUCCEEDED'" @click="run(generate)">{{ note ? '重新生成' : '生成诊疗记录' }}</button>
                 <button @click="run(save)">保存版本</button>
-                <button class="primary" :disabled="dirty || !reviewed || !canApprove || working" @click="run(archive)">确认归档</button>
+                <button v-if="record" class="primary archive" :disabled="dirty || !reviewed || !canApprove || working" @click="run(archive)">确认归档</button>
               </div>
             </section>
           </fieldset>
@@ -719,8 +814,7 @@ onMounted(() => run(load))
       <aside v-if="doctor && visit" class="tools side" :class="{opened:drawer==='tools'}">
         <button class="mobile" @click="drawer=undefined">关闭辅助</button>
         <section v-if="!frozen && !preview">
-          <small>临床文书 · 第 {{ version() }} 版</small>
-          <h2>辅助编辑</h2>
+          <h2><Icon name="assist"/>辅助编辑 <small>{{ version() ? '第 '+version()+' 版' : '未定稿' }}</small></h2>
           <select v-model="polishField" aria-label="选择润色栏目">
             <option v-for="f in fields" :value="f">{{ labels[f] }}</option><option value="assessment">诊疗意见</option>
           </select>
@@ -734,11 +828,16 @@ onMounted(() => run(load))
           </div>
         </section>
         <section>
-          <h2>操作审计</h2>
-          <select v-model="outcome" aria-label="操作结果"><option value="">全部结果</option><option value="OK">成功</option><option value="FAILED">失败</option></select>
-          <input v-model="action" aria-label="操作名" placeholder="操作名，如保存版本">
+          <h2><Icon name="check"/>操作审计</h2>
+          <select v-model="outcome" :disabled="busy" aria-label="操作结果"><option value="">全部结果</option><option value="OK">成功</option><option value="FAILED">失败</option></select>
+          <input v-model.trim="action" :disabled="busy" maxlength="48" list="emr-actions" aria-label="操作名" placeholder="操作名，如保存版本" @keyup.enter="run(()=>audit())">
+          <datalist id="emr-actions"><option v-for="name in ['保存版本','检索历史','历史引用','医生复核','病历归档','采纳建议']" :value="name"/></datalist>
           <button :disabled="busy" class="row" @click="run(()=>audit())">查询时间轴</button>
-          <div class="event" v-for="item in events" :key="item.id">
+          <template v-if="events.length">
+            <input v-model.trim="traceFilter" placeholder="在已加载事件中查追踪号、账号或字段">
+            <small>匹配 {{ visibleEvents.length }} / {{ events.length }} 条 · 失败 {{ visibleEvents.filter(e=>e.result==='FAILED').length }} 条</small>
+          </template>
+          <div class="event" v-for="item in visibleEvents" :key="item.id">
             <small>{{ item.eventTime }} · 账号 {{ item.actor }}</small><br>
             <strong>{{ item.action }}</strong> <span :class="{risk:item.code}">{{ item.code || '成功' }}</span>
             <div v-if="item.fields"><small>{{ item.fields }}</small></div>
