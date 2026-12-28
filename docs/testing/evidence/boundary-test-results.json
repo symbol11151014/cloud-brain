@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-27",
+  "cases": [
+    {
+      "id": "REG-BOUNDARY-NULL",
+      "expected": {
+        "http": 400,
+        "code": 10001
+      },
+      "actual": {
+        "http": 400,
+        "code": 10001,
+        "message": "请求参数错误",
+        "traceId": "1574701d-a71b-4877-8dab-18d7feb75b83"
+      },
+      "passed": true
+    },
+    {
+      "id": "REG-BOUNDARY-EMPTY",
+      "expected": {
+        "http": 400,
+        "code": 10001
+      },
+      "actual": {
+        "http": 400,
+        "code": 10001,
+        "message": "请求参数错误",
+        "traceId": "fc6119f3-0025-4545-86e5-d7b0299b80da"
+      },
+      "passed": true
+    },
+    {
+      "id": "REG-IDEMPOTENCY-DIFFERENT-BODY",
+      "expected": {
+        "http": 409,
+        "code": 10009
+      },
+      "actual": {
+        "http": 409,
+        "code": 10009,
+        "message": "幂等键已用于不同的挂号请求",
+        "traceId": "1e89d60a-591e-42d0-9fd0-be416cb063d2"
+      },
+      "passed": true
+    },
+    {
+      "id": "REG-FOREIGN-TRIAGE-SESSION",
+      "expected": {
+        "http": 403,
+        "code": 20003
+      },
+      "actual": {
+        "http": 403,
+        "code": 20003,
+        "message": "无权使用该导诊会话挂号",
+        "traceId": "f89a7934-aeac-4c7e-bf59-6536f7edbf08"
+      },
+      "passed": true
+    }
+  ],
+  "encounterTotals": {
+    "patient101": {
+      "before": 3,
+      "after": 3
+    },
+    "patient102": {
+      "before": 0,
+      "after": 0
+    }
+  },
+  "noNewEncounters": true,
+  "allPassed": true
+}

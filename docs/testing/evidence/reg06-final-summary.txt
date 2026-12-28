@@ -1,0 +1,39 @@
+REG-06 扣号后写入失败：异常日志与事务回滚最终证据
+日期：2026-12-28
+环境：真实 MySQL 9.7.0 + 包含 BUG-01 修复的后端，端口 8081
+排班：410（未来日期）；患者：102；幂等键：mysql-rollback-410-102
+敏感信息：本摘要不包含密码、Token、JWT 密钥。
+
+一、接口响应
+HTTP 500
+{"code":10000,"message":"服务器内部错误","data":null,"traceId":"5b9d97b428074eca"}
+
+二、后端异常日志（摘录）
+2026-12-28T19:45:52.840+08:00 ERROR 10312 --- [cloud-hospital] [nio-8081-exec-3]
+c.n.c.m.t.c.TriageEncounterErrors : 挂号或就诊接口未预期异常 traceId=5b9d97b428074eca
+
+org.springframework.jdbc.UncategorizedSQLException: PreparedStatementCallback;
+uncategorized SQLException; SQL state [45000]; error code [1644];
+forced registration failure for rollback test
+
+Caused by: java.sql.SQLException: forced registration failure for rollback test
+
+说明：日志 traceId 与响应 traceId 完全一致；异常发生在 BEFORE INSERT triage_registration，
+位置晚于 ScheduleQuotaService.reserve 的扣号操作。
+
+三、数据库前后对比
+- base_schedule.id=410 remaining_quota：7 → 7
+- 患者 102、schedule 410 的 triage_registration 数量：0 → 0
+- 对应 base_encounter 数量：0 → 0
+- triage_registration_request（mysql-rollback-410-102）数量：0 → 0
+- 临时触发器 trg_force_registration_failure_test：测试后数量 0，已清理
+
+四、结论
+ROLLBACK_RESULT=PASS
+BUG-01 的统一 500/10000 响应及 traceId 一致性在真实 MySQL 故障路径验证通过；
+REG-06 所需的异常堆栈、响应、前后数据库结果均已取得。
+
+原始日志：
+C:\Users\LENOVO\Desktop\bug01-backend-20261228-194539.log
+结果输出：
+C:\Users\LENOVO\Desktop\bug01-rollback-result-20261228-194539.txt

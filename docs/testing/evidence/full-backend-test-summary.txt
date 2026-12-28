@@ -1,0 +1,13 @@
+后端全量测试摘要
+日期：2026-12-27
+被测提交：9f6f56e
+工作树：无 tracked 文件修改
+执行目录：backend
+命令：mvn test
+
+结果：
+Tests run: 164, Failures: 0, Errors: 0, Skipped: 35
+BUILD SUCCESS
+Total time: 16.766 s
+
+说明：35 个跳过项主要依赖特定 MySQL/演示环境，不能算作已执行或已通过的真实数据库测试。
