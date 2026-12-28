@@ -5,8 +5,10 @@ import com.neuedu.cloudhospital.common.result.PageResult;
 import com.neuedu.cloudhospital.modules.triage.service.EncounterService;
 import com.neuedu.cloudhospital.shared.dto.EncounterDTO;
 import com.neuedu.cloudhospital.shared.dto.EncounterQueueItemDTO;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,9 +38,10 @@ public class EncounterController {
     @GetMapping
     public ApiResponse<PageResult<EncounterQueueItemDTO>> list(
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate visitDate,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return ok(service.list(status, pageNum, pageSize));
+        return ok(service.list(status, visitDate, pageNum, pageSize));
     }
 
     @GetMapping("/{id}")
