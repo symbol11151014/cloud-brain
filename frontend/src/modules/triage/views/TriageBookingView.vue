@@ -227,7 +227,7 @@
         <el-descriptions-item label="预约时段">{{ chosen ? (scheduleSessionLabel(chosen.schedule.scheduleId) || slotLabel(chosen.schedule.timeSlot)) : '—' }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ detail ? statusLabel(detail.status) : '—' }}</el-descriptions-item>
       </el-descriptions>
-      <p class="dialog-note">请按预约时间携带有效证件到院报到；如需改期，请联系医院工作人员或导诊台处理（线上暂不支持取消挂号）。</p>
+      <p class="dialog-note">请按预约时间携带有效证件到院报到。如需调整预约，请咨询医院工作人员。</p>
       <template #footer>
         <el-button type="primary" @click="detailVisible = false">好的，我知道了</el-button>
       </template>
@@ -281,7 +281,7 @@ const detail = ref<RegistrationDTO | null>(null)
 const chosen = ref<(DoctorMatch & { departmentName: string }) | null>(null)
 const pendingDepartmentId = ref('')
 const pendingDepartmentName = ref('')
-const patientLabel = '当前登录患者'
+const patientLabel = '当前就诊人'
 
 function formatDate(date: Date): string {
   const year = date.getFullYear()
@@ -373,27 +373,31 @@ async function changeVisitDate(date: string) {
   await loadDoctors()
 }
 
+let doctorRequestId = 0
+
 async function loadDoctors() {
   if (!pendingDepartmentId.value || !visitDate.value) return
-  // 重新加载排班（换科室/换日期/重选日期）都意味着患者重新挑选号源，
-  // 旧幂等键随之上一次挂号意图一并作废。
+  // 竞态防护：快速切换日期/科室时只有最新一次请求的结果允许落地，旧响应直接丢弃
+  const requestId = ++doctorRequestId
+  const departmentId = pendingDepartmentId.value
+  // 重新加载排班（换科室/换日期/重选）意味着患者重新挑号源，旧幂等键一并作废。
   bookingKey = ''
   docLoading.value = true
   docError.value = ''
   try {
-    doctors.value = sessionId.value
-      ? await recommendDoctors(sessionId.value, {
-          departmentId: pendingDepartmentId.value,
-          visitDate: visitDate.value,
-        })
+    const next = sessionId.value
+      ? await recommendDoctors(sessionId.value, { departmentId, visitDate: visitDate.value })
       // 直接挂号（无导诊会话）：走公共科室/医生/排班查询接口，不创建临时会话
-      : await listPublicDoctorSchedules(pendingDepartmentId.value, visitDate.value)
+      : await listPublicDoctorSchedules(departmentId, visitDate.value)
+    if (requestId === doctorRequestId) doctors.value = next
   } catch (error) {
-    docError.value = isNetworkError(error)
-      ? '网络连接异常，请检查网络后重试'
-      : apiMessage(error) || '获取推荐医生失败，请稍后重试'
+    if (requestId === doctorRequestId) {
+      docError.value = isNetworkError(error)
+        ? '网络连接异常，请检查网络后重试'
+        : apiMessage(error) || '获取推荐医生失败，请稍后重试'
+    }
   } finally {
-    docLoading.value = false
+    if (requestId === doctorRequestId) docLoading.value = false
   }
 }
 
@@ -435,22 +439,18 @@ async function confirmBooking() {
     step.value = 3
     ElMessage.success('挂号成功')
   } catch (error) {
-    // 区分号源已满（409/10009）与时段已截止（422/10022）：提示语不同且号源状态已变化，
-    // 都自动回到选号步骤并刷新排班，避免患者拿着过期号源反复重试。
+    // 后端 409/10009 有多种含义（约满/重复预约/幂等冲突），422/10022 也不止「截止」一种：
+    // 一律优先展示后端业务提示，禁止凭错误码编造文案；仅在后端原始消息明确指向「约满」或「截止」时
+    // 才自动回选号步骤刷新排班（号源状态确实变了），重复预约、幂等冲突等原地展示避免误导。
+    // 判断依据用后端原始消息而非展示文案，网络异常提示不会误触发刷新。
     const code = error instanceof TriageApiError ? error.code : 0
-    const CODE_HINTS: Record<number, string> = {
-      10009: '该时段号源已满，已为您刷新可预约时段，请重新选择。',
-      10022: '该时段已截止挂号，已为您刷新可预约时段，请选择其他日期或时段。',
-    }
-    const fallback = '号源状态可能已变化，请重试或返回重新选择。'
-    // 网络异常：请求未到达后端、幂等键未消费，原地重试安全，不自动刷新排班；
-    // 业务异常优先取后端中文 message（TriageApiError 已还原），杜绝英文报错直出。
+    const backendMessage = apiMessage(error) || (error instanceof TriageApiError ? error.message : '')
     bookingError.value = isNetworkError(error)
       ? '网络连接异常，请检查网络后重试。'
-      : CODE_HINTS[code]
-        ?? (apiMessage(error) || (error instanceof TriageApiError ? error.message : '') || fallback)
-    ElMessage.error(bookingError.value)
-    if (code === 10009 || code === 10022) {
+      : backendMessage || '号源状态可能已变化，请重试或返回重新选择。'
+    const shouldReload =
+      (code === 10009 && backendMessage.includes('约满')) || (code === 10022 && backendMessage.includes('截止'))
+    if (shouldReload) {
       step.value = 1
       await loadDoctors()
     }

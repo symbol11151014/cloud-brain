@@ -81,8 +81,10 @@ function delay<T>(data: T, ms = 500): Promise<T> {
 // 本地模拟数据拆分至独立文件：知识库/问诊模拟/排班模拟（仅 USE_MOCK 分支使用）
 import { mockDepartments, mockReply, mockSummary } from './triageMockChat'
 import { CATEGORIES } from './mockKnowledge'
-import { buildMockDoctors, MOCK_REGISTRATION, mockLastBuilt, mockQuotaLedger } from './triageMockBooking'
-export { scheduleSessionLabel } from './triageMockBooking'
+import { buildMockDoctors, MOCK_REGISTRATION, mockLastBuilt, mockQuotaLedger, scheduleSessionLabel as mockScheduleLabel } from './triageMockBooking'
+
+/** 场次展示标签：仅 mock 模式查本地标签表；真实模式返回空串，调用方回退到后端 timeSlot 标签（上午/下午/晚间），避免 mock 标签与真实数据错位 */
+export const scheduleSessionLabel = (scheduleId: string): string => (USE_MOCK_BOOKING ? mockScheduleLabel(scheduleId) : '')
 
 // 接口方法：每项标注对应契约条目
 // ---------------------------------------------------------------------------
