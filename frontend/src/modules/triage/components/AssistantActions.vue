@@ -1,5 +1,8 @@
 <template>
   <div class="assistant-extras">
+    <!-- 模型降级提示：后端大模型不可用时的离线问答，明确告知患者结果仅供参考（前端只读展示，不改契约） -->
+    <div v-if="parsed.degraded" class="degraded-tag">⚡ 当前为离线规则问答，结果仅供参考</div>
+
     <!-- 排班候选：快捷选择按钮（点击即发送对应文本，仍由患者主动触发） -->
     <div v-if="parsed.kind === 'schedule-options' && interactive" class="action-row">
       <el-button
@@ -74,6 +77,19 @@ const parsed = computed(() => parseAssistantReply(props.content))
 
 .action-btn {
   border-radius: 14px;
+}
+
+.degraded-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  margin-bottom: 4px;
 }
 
 .confirm-card,

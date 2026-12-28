@@ -29,6 +29,8 @@ export interface ParsedReply {
   bookingLabel: string
   registrationId: string
   encounterId: string
+  /** 模型降级标记：后端 DeepSeek 不可用时回复带「智能问诊暂不可用」前缀（见 DeepSeekInterview.java） */
+  degraded: boolean
 }
 
 const EMPTY: ParsedReply = {
@@ -39,6 +41,7 @@ const EMPTY: ParsedReply = {
   bookingLabel: '',
   registrationId: '',
   encounterId: '',
+  degraded: false,
 }
 
 // "挂号成功：呼吸内科 张三 2026-12-26 上午。挂号编号：801，就诊编号：301。"
@@ -52,6 +55,13 @@ const CONFIRM = /^请核对：(.+?)（([^（）]+)）。尚未扣号/
 
 /** 解析助手回复，识别自然语言挂号协议的四种结构化消息；不匹配则按普通文本处理 */
 export function parseAssistantReply(content: string): ParsedReply {
+  // 降级标记独立于消息种类判断：后端降级回复 = 固定前缀 + 离线规则回复
+  const parsed = parseReplyBody(content)
+  parsed.degraded = content.trim().startsWith('智能问诊暂不可用')
+  return parsed
+}
+
+function parseReplyBody(content: string): ParsedReply {
   const text = content.trim()
 
   const success = SUCCESS.exec(text)

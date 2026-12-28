@@ -249,7 +249,7 @@ import {
   scheduleSessionLabel,
   TriageApiError,
 } from '../api/triage'
-import { apiMessage } from '../utils/apiError'
+import { apiMessage, isNetworkError } from '../utils/apiError'
 import type {
   BookingRequest,
   DepartmentDTO,
@@ -350,7 +350,9 @@ async function loadDepartments() {
           reason: '直接挂号 · 可预约',
         }))
   } catch (error) {
-    deptError.value = apiMessage(error) || '获取推荐科室失败，请稍后重试'
+    deptError.value = isNetworkError(error)
+      ? '网络连接异常，请检查网络后重试'
+      : apiMessage(error) || '获取推荐科室失败，请稍后重试'
   } finally {
     deptLoading.value = false
   }
@@ -387,7 +389,9 @@ async function loadDoctors() {
       // 直接挂号（无导诊会话）：走公共科室/医生/排班查询接口，不创建临时会话
       : await listPublicDoctorSchedules(pendingDepartmentId.value, visitDate.value)
   } catch (error) {
-    docError.value = apiMessage(error) || '获取推荐医生失败，请稍后重试'
+    docError.value = isNetworkError(error)
+      ? '网络连接异常，请检查网络后重试'
+      : apiMessage(error) || '获取推荐医生失败，请稍后重试'
   } finally {
     docLoading.value = false
   }
@@ -436,7 +440,12 @@ async function confirmBooking() {
       10022: '该时段已截止挂号，已为您刷新可预约时段，请选择其他日期或时段。',
     }
     const fallback = '号源状态可能已变化，请重试或返回重新选择。'
-    bookingError.value = CODE_HINTS[code] ?? (apiMessage(error) || fallback)
+    // 网络异常：请求未到达后端、幂等键未消费，原地重试安全，不自动刷新排班；
+    // 业务异常优先取后端中文 message（TriageApiError 已还原），杜绝英文报错直出。
+    bookingError.value = isNetworkError(error)
+      ? '网络连接异常，请检查网络后重试。'
+      : CODE_HINTS[code]
+        ?? (apiMessage(error) || (error instanceof TriageApiError ? error.message : '') || fallback)
     ElMessage.error(bookingError.value)
     if (code === 10009 || code === 10022) {
       step.value = 1

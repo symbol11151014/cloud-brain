@@ -202,7 +202,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
-import { apiMessage } from '../utils/apiError'
+import { apiMessage, isNetworkError } from '../utils/apiError'
 import AssistantActions from '../components/AssistantActions.vue'
 // 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
 import { useAuthStore } from '../../base/stores/auth'
@@ -249,8 +249,6 @@ const errorMsg = ref('')
 const summary = ref<TriageSummaryDTO | null>(null)
 const reportLoading = ref(false)
 const scrollRef = ref()
-
-let failedText: string | null = null
 
 const hasDanger = computed(() => {
   if (!summary.value) return false
@@ -308,7 +306,6 @@ async function ensureSession(): Promise<string> {
 async function newSession() {
   bubbles.value = []
   summary.value = null
-  failedText = null
   errorMsg.value = ''
   sessionId.value = ''
   clearSessionCache()
@@ -334,7 +331,6 @@ async function logout() {
   auth.logout()
   bubbles.value = []
   summary.value = null
-  failedText = null
   errorMsg.value = ''
   sessionId.value = ''
   if (sessionCacheKey) localStorage.removeItem(sessionCacheKey)
@@ -381,7 +377,6 @@ async function sendText(text: string) {
   try {
     const sid = await ensureSession()
     const reply = await sendMessage(sid, text)
-    failedText = null
     waitingReply.value = false
     // 当前接口整段返回，以打字机模拟流式输出；接入 SSE 时在此替换为增量追加。
     await typeOut(reply.content)
@@ -399,9 +394,12 @@ async function sendText(text: string) {
       })
       errorMsg.value = ''
     } else {
+      // 失败原文记在气泡上：多条消息同时失败时各自重试互不干扰
       mine.failed = true
-      failedText = text
-      errorMsg.value = apiMessage(error) || '发送失败，请稍后重试'
+      mine.failedText = text
+      errorMsg.value = isNetworkError(error)
+        ? '网络连接异常，请检查网络后重试'
+        : apiMessage(error) || '发送失败，请稍后重试'
     }
   } finally {
     sending.value = false
@@ -425,21 +423,24 @@ function canAct(bubble: ChatBubble): boolean {
 }
 
 async function retryFailed(bubble: ChatBubble) {
-  if (!failedText || sending.value) return
-  const text = failedText
-  failedText = null
+  if (!bubble.failedText || sending.value) return
+  const text = bubble.failedText
   bubbles.value = bubbles.value.filter((item) => item.id !== bubble.id)
   await sendText(text)
 }
 
 async function typeOut(fullText: string) {
   const bubble = pushBubble({ sender: 'ASSISTANT', content: '', typing: true })
+  // 打字速度按总时长自适应：上限约 6 秒放完，长回复不拖沓，短回复保留打字感
+  const step = Math.max(4, Math.min(22, 6000 / Math.max(fullText.length, 1)))
   for (const character of fullText) {
     bubble.content += character
-    await new Promise((resolve) => setTimeout(resolve, 22))
+    await new Promise((resolve) => setTimeout(resolve, step))
     scrollBottom()
   }
   bubble.typing = false
+  // 打字完成后快捷按钮/回执卡片才出现，补一次滚动保证附加区可见
+  scrollBottom()
 }
 
 async function makeReport() {

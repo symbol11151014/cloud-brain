@@ -64,7 +64,12 @@ function toTriageError(error: unknown): Error {
     if (body && typeof body.code === 'number') {
       return new TriageApiError(body.message || '请求失败，请稍后重试', body.code, error.response?.status ?? 0)
     }
-    return new TriageApiError(error.message, 0, error.response?.status ?? 0)
+    if (!error.response) {
+      // 网络层失败（断网/超时/DNS）：请求未到达后端，用中文固定文案，杜绝英文 "Network Error" 直出
+      return new TriageApiError('网络连接异常，请检查网络后重试', 0, 0)
+    }
+    // 有响应但不是标准 ApiResponse 结构（网关错误页/代理故障等）
+    return new TriageApiError('服务暂时不可用，请稍后重试', 0, error.response?.status ?? 0)
   }
   return error instanceof Error ? error : new Error('请求失败，请稍后重试')
 }
