@@ -243,9 +243,12 @@ public class EncounterService implements EncounterApi {
     }
 
     private static void validateWrite(Long encounterId, String idempotencyKey) {
-        if (encounterId == null || encounterId <= 0 || idempotencyKey == null
-                || idempotencyKey.isBlank() || idempotencyKey.length() > 128) {
-            throw new Failure(400, 10001, "就诊编号无效或 Idempotency-Key 缺失");
+        if (encounterId == null || encounterId <= 0) {
+            throw new Failure(400, 10001, "就诊编号无效");
+        }
+        if (!TriageIdempotencyKeys.isValid(idempotencyKey)) {
+            throw new Failure(400, 10001,
+                    "Idempotency-Key 仅允许 ASCII 字母、数字、下划线和连字符，长度为 1-128");
         }
     }
 

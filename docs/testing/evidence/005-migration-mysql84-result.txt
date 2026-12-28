@@ -1,0 +1,30 @@
+BUG-04 / 005 migration test
+Date: 2026-12-28
+Environment: disposable Docker container, MySQL 8.4.13, isolated cloud_hospital database; removed after test.
+Scope: common 001-009 and triage 001-004 initialized before migration; synthetic existing rows only.
+Sensitive data: none; ephemeral generated root password is not recorded.
+
+container=cloud-hospital-005-test-1213
+MySQL 8.4 is ready; initializing common and triage 001-004...
+refresh_decision
+安全模式：只补缺，未删除任何排班
+result
+009 done / 模式=safe / 被挂号引用=0 / 演示段排班 57 条
+before=triage_encounter_request,triage_registration_request	utf8mb4_0900_ai_ci,utf8mb4_0900_ai_ci
+Existing valid and invalid fixture rows created.
+EXPECTED_FAILURE=unicode_registration_key_blocks_first_alter
+ERROR 1366 (HY000) at line 14: Incorrect string value: '\xE4\xB8\xAD\xE6\x96\x87...' for column 'request_key' at row 2
+EXPECTED_FAILURE=unicode_encounter_key_blocks_second_alter
+ERROR 1366 (HY000) at line 17: Incorrect string value: '\xE4\xB8\xAD\xE6\x96\x87...' for column 'request_key' at row 1
+Collations after expected partial migration failure:
+triage_encounter_request	request_key	utf8mb4	utf8mb4_0900_ai_ci
+triage_registration_request	request_key	ascii	ascii_bin
+005 succeeded and reran successfully.
+after_collation=ascii_bin
+preserved_valid_ascii_rows=3,1
+case_variant_insert=PASS
+duplicate_exact_key=EXPECTED_FAILURE
+length_128_insert=PASS
+length_129_insert=EXPECTED_FAILURE
+encounter_case_variants=PASS
+FINAL_005_MIGRATION_TEST=PASS

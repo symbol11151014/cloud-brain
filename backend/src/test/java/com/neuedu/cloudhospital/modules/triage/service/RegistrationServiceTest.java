@@ -183,6 +183,26 @@ class RegistrationServiceTest {
         verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
     }
 
+    @Test
+    void invalidIdempotencyKeysAreRejectedBeforeClaimingOrReservingQuota() {
+        List<String> invalidKeys = List.of(
+                "has space", " leading", "trailing ", "dot.key", "中文键", "", "a".repeat(129));
+
+        for (String key : invalidKeys) {
+            assertThatThrownBy(() -> service.create("401", null, true, key))
+                    .isInstanceOf(RegistrationService.Failure.class)
+                    .satisfies(error -> {
+                        var failure = (RegistrationService.Failure) error;
+                        assertThat(failure.status).isEqualTo(400);
+                        assertThat(failure.code).isEqualTo(10001);
+                    });
+        }
+
+        verify(store, never()).claim(anyLong(), anyString(), anyString());
+        verify(quota, never()).reserve(anyLong());
+        verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
     private static PatientDTO patient(long patientId) {
         return new PatientDTO(patientId, "MR0001", "患者甲", Gender.UNKNOWN, LocalDate.of(2000, 1, 1));
     }

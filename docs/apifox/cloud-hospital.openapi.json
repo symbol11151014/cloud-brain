@@ -1227,9 +1227,11 @@
             "schema": {
               "type": "string",
               "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
               "example": "demo-startEncounter-001"
             },
-            "description": "一次业务操作唯一键，重试复用"
+            "description": "一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符"
           }
         ],
         "responses": {
@@ -1343,9 +1345,11 @@
             "schema": {
               "type": "string",
               "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
               "example": "demo-completeEncounter-001"
             },
-            "description": "一次业务操作唯一键，重试复用"
+            "description": "一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符"
           }
         ],
         "responses": {
@@ -2309,9 +2313,11 @@
             "schema": {
               "type": "string",
               "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
               "example": "demo-registerPatient-001"
             },
-            "description": "一次业务操作唯一键，重试复用"
+            "description": "一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符"
           }
         ],
         "responses": {
