@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="generator" content="pandoc" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
-  <title>挂号就诊正式测试报告-2026-12-27</title>
+  <title>挂号就诊正式测试报告</title>
   <style>
     code{white-space: pre-wrap;}
     span.smallcaps{font-variant: small-caps;}
@@ -20,6 +20,9 @@
   <![endif]-->
 </head>
 <body>
+<header id="title-block-header">
+<h1 class="title">挂号就诊正式测试报告</h1>
+</header>
 <h1 id="挂号与就诊正式测试报告">挂号与就诊正式测试报告</h1>
 <table>
 <thead>
@@ -62,8 +65,8 @@
 <h2 id="1-测试结论">1. 测试结论</h2>
 <p>本轮覆盖数据库初始化、直接/导诊后挂号、幂等提交、满号/过期、并发抢号、事务回滚、候诊接诊、权限、完成就诊及患者历史查询。</p>
 <ul>
-<li>按详细用例编号执行 20 项：19 项通过，REG-06 的数据回滚断言通过，异常日志证据待补。</li>
-<li>后端全量测试：164 个测试，Failures=0、Errors=0、Skipped=35，BUILD SUCCESS。跳过项主要依赖特定 MySQL/演示环境，不计为已通过的真实数据库场景。</li>
+<li>按详细用例编号执行 20 项，现已全部通过；REG-06 于 2026-12-28 补齐真实 MySQL 异常堆栈和统一响应证据。</li>
+<li>初始基线后端全量测试：164 个测试，Failures=0、Errors=0、Skipped=35，BUILD SUCCESS；2026-12-28 合并 #26 并补充 BUG-01 用例后为 189 个测试、Skipped=36，均无失败或错误。跳过项均由明确的环境变量/测试开关控制，不计为已通过的真实数据库场景。</li>
 <li>本机浏览器冒烟通过：患者 101 完成真实页面挂号，生成 registrationId=4、encounterId=4；医生 208 完成候诊、开始接诊并进入 <code>/prescription/4</code>，控制台 0 error。</li>
 <li>AI 自然语言挂号尚未通过：当前环境返回“智能查号未启用”。组长将在统一 AI 环境验证，本报告不将其计为通过。</li>
 <li>病历归档和处方确认的部分状态由 SQL 夹具构造，只能证明 <code>isArchived</code>、<code>hasDrafts</code> 谓词及完成就诊逻辑，不代表第二、三组完整页面流程已验收。</li>
@@ -164,11 +167,11 @@
 <tr class="even">
 <td>REG-06</td>
 <td>扣号后写入失败回滚</td>
-<td>患者 102 未预约 401；余号 5；临时触发器不存在</td>
+<td>初次使用 401；2026-12-28 复测改用未来排班 410、患者 102，余号 7，无既有挂号；临时触发器不存在</td>
 <td>创建 BEFORE INSERT 触发器使 <code>triage_registration</code> 插入失败，发起挂号，捕获响应并删除触发器，再查余号和记录</td>
-<td>扣号及幂等写入全部回滚；无挂号/就诊/幂等残留；触发器清理</td>
-<td>HTTP 500 后余号仍为 5；三类记录均 0；trigger_remaining=0，<code>ROLLBACK_RESULT=PASS</code></td>
-<td>数据结果通过；异常日志待补</td>
+<td>扣号及幂等写入全部回滚；无挂号/就诊/幂等残留；触发器清理；日志与响应 traceId 一致</td>
+<td>初次 401 余号 5→5；最终 410 余号 7→7，三类记录均 0；HTTP 500/10000、traceId=<code>5b9d97b428074eca</code>；日志含 <code>SQLSTATE 45000</code> 和 <code>forced registration failure for rollback test</code>；<code>ROLLBACK_RESULT=PASS</code></td>
+<td>是（日志已于 12-28 补齐）</td>
 </tr>
 <tr class="odd">
 <td>REG-07</td>
@@ -358,7 +361,7 @@
 </tr>
 <tr class="odd">
 <td>事务回滚</td>
-<td><code>evidence/rollback-401-terminal-transcript.txt</code>：before/after 余号均为 5，挂号/就诊/请求记录均为 0，触发器已删除；异常堆栈日志仍待从后端窗口补录</td>
+<td><code>evidence/rollback-401-terminal-transcript.txt</code> 为初次 401 终端转录；<code>evidence/reg06-backend-20261228-194539.log.txt</code> 为最终 410 复测的原始后端日志，<code>evidence/reg06-result-20261228-194539.txt</code> 为原始结果输出，<code>evidence/reg06-final-summary.txt</code> 为整理摘要。原始日志与人工转录分开保存</td>
 </tr>
 <tr class="even">
 <td>全量测试</td>
@@ -371,9 +374,8 @@
 </tbody>
 </table>
 <h2 id="7-缺陷与风险">7. 缺陷与风险</h2>
-<p>完整负责人、修复状态和回归结果见同目录《缺陷清单.md》。当前未修复项包括：</p>
+<p>完整负责人、修复状态和回归结果见同目录《缺陷清单.md》。BUG-01 已随 PR #27 合并并完成真实 MySQL 故障路径回归。当前未修复或待确认项包括：</p>
 <ul>
-<li>BUG-01：triage 未知异常缺少统一响应和 traceId。</li>
 <li>BUG-02：挂号详情存在未实现的取消/改期文案。</li>
 <li>BUG-03：挂号重放返回当前状态而非首次 BOOKED。</li>
 <li>BUG-04：幂等键大小写受 MySQL 排序规则影响。</li>
@@ -382,7 +384,7 @@
 </ul>
 <h2 id="8-尚未完成的联合验收">8. 尚未完成的联合验收</h2>
 <ol type="1">
-<li>补 REG-06 后端异常日志及前后数据库对比原始证据。</li>
+<li><del>补 REG-06 后端异常日志及前后数据库对比原始证据</del>（已于 2026-12-28 完成，原始日志和结果见 <code>evidence/reg06-*</code>）。</li>
 <li>与马畅、耿旖谦进行多人浏览器联合回归。</li>
 <li>与第二、三组通过真实流程完成处方确认、病历归档，不使用 SQL 夹具替代。</li>
 <li>组长统一 AI 环境下补测自然语言查号、选排班、确认挂号。</li>
@@ -398,5 +400,69 @@
 <p><img src="evidence/screenshots/05-doctor-waiting.png" alt="医生候诊列表" /></p>
 <h3 id="94-开始接诊后进入问诊工作台">9.4 开始接诊后进入问诊工作台</h3>
 <p><img src="evidence/screenshots/06-after-start.png" alt="进入问诊工作台" /></p>
+<h2 id="10-2026-12-28-追加回归与环境说明">10. 2026-12-28 追加回归与环境说明</h2>
+<h3 id="101-bug-01-真实-mysql-故障路径">10.1 BUG-01 真实 MySQL 故障路径</h3>
+<ul>
+<li>修复 PR：#27，已合并；最终实现与补充测试提交为 <code>2bdce8d</code>，合并提交为 <code>05f55b0</code>。</li>
+<li>使用未来排班 410、患者 102 和临时触发器复现扣号后写入失败。</li>
+<li>响应为 HTTP 500、<code>code=10000</code>、traceId=<code>5b9d97b428074eca</code>。</li>
+<li>后端日志包含同一 traceId，以及 <code>SQLSTATE 45000</code>、error code <code>1644</code> 和 <code>forced registration failure for rollback test</code>。</li>
+<li>余号 7→7，挂号、就诊、幂等记录均为 0，触发器已清理。</li>
+<li>补充测试覆盖非法日期、缺少幂等请求头、错误/畸形请求体、415、405、403/20003、409/10009、422/10022、未知异常及日志/响应 traceId 一致性。</li>
+</ul>
+<h3 id="102-日期筛选与跨天接诊">10.2 日期筛选与跨天接诊</h3>
+<ul>
+<li>PR #26 已合并，覆盖可选 <code>visitDate</code>、列表与 count 同步过滤、当天 WAITING 首次 start 限制，以及 IN_PROGRESS 跨天继续处理。</li>
+<li>合并后全量测试通过；该 PR 不新增状态枚举、数据库结构或 <code>EncounterApi</code> 变更。</li>
+</ul>
+<h3 id="103-最新全量测试">10.3 最新全量测试</h3>
+<ul>
+<li>合并 #26 并补充 BUG-01 用例后：<strong>189 个测试，Failures=0，Errors=0，Skipped=36，Maven 退出码 0</strong>。</li>
+<li>其中定向异常处理测试 12 项全部通过；连同输入校验和日期控制器测试共 18 项通过。</li>
+</ul>
+<h3 id="104-36-项跳过测试的具体原因">10.4 36 项跳过测试的具体原因</h3>
+<table>
+<thead>
+<tr class="header">
+<th style="text-align: right;">数量</th>
+<th>测试类</th>
+<th>跳过原因</th>
+<th>后续口径</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">22</td>
+<td><code>RxDatabaseTest</code></td>
+<td>未设置环境变量 <code>RX_IT</code></td>
+<td>真实处方数据库联调阶段启用</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">8</td>
+<td><code>RecordIntegrationTest</code></td>
+<td>未设置环境变量 <code>T43_TEST</code></td>
+<td>病历真实数据库/联合测试阶段启用</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">4</td>
+<td><code>RecordPrescriptionTest</code></td>
+<td>未设置环境变量 <code>T43_JOINT</code></td>
+<td>处方与病历联合测试阶段启用</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td><code>RecordDemoTest</code></td>
+<td>未设置环境变量 <code>T43_DEMO</code></td>
+<td>演示数据专项验证时启用</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td><code>InterviewIntegrationTest</code></td>
+<td>未启用系统属性 <code>triage.benchmark</code></td>
+<td>AI 基准测试开关，不属于 MySQL 验证</td>
+</tr>
+</tbody>
+</table>
+<p>以上跳过均为显式环境门控，不是测试失败，也不计入真实 MySQL 已通过场景。</p>
 </body>
 </html>

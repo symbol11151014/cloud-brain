@@ -1,0 +1,16 @@
+后端全量测试摘要（PR #27 补充验证）
+日期：2026-12-28
+基线：已合并 PR #26 的最新 team1/dev，并包含 BUG-01 补充测试
+命令：mvn -q test
+
+Tests run: 189, Failures: 0, Errors: 0, Skipped: 36
+Maven exit code: 0
+
+跳过项分类：
+22  RxDatabaseTest             未设置 RX_IT
+8   RecordIntegrationTest      未设置 T43_TEST
+4   RecordPrescriptionTest     未设置 T43_JOINT
+1   RecordDemoTest             未设置 T43_DEMO
+1   InterviewIntegrationTest   未启用 triage.benchmark
+
+说明：以上均为显式环境变量或系统属性门控，不是测试失败；未启用的真实数据库/联合测试不计为已通过。

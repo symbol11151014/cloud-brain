@@ -5,7 +5,10 @@
 - `rx-error-mapping-results.json`：处方诊断写接口跨模块异常核查的实际响应。
 - `completion-test-2-result.json`：完成就诊、重放和历史查询脚本生成的结果。
 - `concurrency-403-terminal-transcript.txt`：并发测试终端输出的人工转录，文件中已明确标注不是原始 stdout 自动保存。
-- `rollback-401-terminal-transcript.txt`：回滚测试终端输出及数据库前后对比的人工转录；后端异常堆栈仍待补。
+- `rollback-401-terminal-transcript.txt`：初次 401 回滚测试终端输出及数据库前后对比的人工转录。
+- `reg06-backend-20261228-194539.log.txt`：最终 410 复测的原始后端日志，含 traceId `5b9d97b428074eca` 和 `forced registration failure for rollback test` 堆栈。
+- `reg06-result-20261228-194539.txt`：最终 410 复测的原始结果输出，含统一响应、余号和记录数。
+- `reg06-final-summary.txt`：REG-06 最终证据整理摘要。
 - `full-backend-test-summary.txt`：Maven 全量测试输出摘要。
 - `screenshots/`：本机浏览器真实操作截图。
 
