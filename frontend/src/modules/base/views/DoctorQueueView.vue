@@ -55,7 +55,10 @@ async function load() {
   busy.value = true
   error.value = notice.value = ''
   try {
-    const items = await queries.encounters(status.value || undefined, visitDate.value || undefined)
+    // 接诊中不限日期：含此前未完成的记录，今天可继续处理（组长 2026-12-28 方案第 2 条）。
+    const items = await queries.encounters(
+      status.value || undefined,
+      status.value === 'IN_PROGRESS' ? undefined : (visitDate.value || undefined))
     if (seq !== loadSeq) return
     rows.value = items
     selected.value = undefined
@@ -189,9 +192,10 @@ onMounted(async () => {
         </div>
         <div class="line filter">
           <label class="date">就诊日期
-            <input v-model="visitDate" type="date" @change="load">
+            <input v-model="visitDate" type="date" :disabled="status === 'IN_PROGRESS'" @change="load">
           </label>
-          <button class="row" @click="visitDate = shanghaiToday(); load()">今 天</button>
+          <button class="row" :disabled="status === 'IN_PROGRESS'" @click="visitDate = shanghaiToday(); load()">今 天</button>
+          <small v-if="status === 'IN_PROGRESS'" class="hint">接诊中不限日期，含此前未完成的记录</small>
         </div>
         <p v-if="busy" role="status">正在读取就诊列表…</p>
         <p v-else-if="queueEmpty" class="blank">当前日期与筛选下暂无就诊记录。</p>
@@ -248,7 +252,7 @@ onMounted(async () => {
             {{ starting ? '开始接诊中…' : '开始接诊' }}
           </button>
           <button v-else-if="selected.status === 'IN_PROGRESS'" @click="router.push('/prescription/' + selected.encounterId)">
-            进入问诊工作台
+            继续接诊
           </button>
         </div>
       </section>
@@ -266,5 +270,6 @@ dl dt { min-width:64px }
 .note { display:block; margin-top:10px }
 .date { display:flex; align-items:center; gap:6px; font-size:13px; color:#58717e; white-space:nowrap }
 .date input { width:auto }
+.hint { font-size:12px; color:#58717e; white-space:nowrap }
 </style>
 <style scoped src="./workspace.css"></style>
