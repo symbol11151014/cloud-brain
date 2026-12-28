@@ -4,7 +4,11 @@ J30.4 过敏性鼻炎 变应性鼻炎|过敏性鼻炎未特指|变应性鼻炎�
 L50.8 慢性荨麻疹 慢性自发性荨麻疹 FEXOFENADINE,LEVOCETIRIZINE 慢性.*荨麻疹
 L50.9 荨麻疹 荨麻疹未特指 CETIRIZINE 荨[麻痲]疹
 H10.1 急性特应性结膜炎 急性过敏性结膜炎 OLOPATADINE 过敏性结膜炎
-J00 急性鼻咽炎 普通感冒|感冒 DEXTROMETHORPHAN 感冒.*咳嗽
+J00 急性鼻咽炎 普通感冒|感冒 DEXTROMETHORPHAN,ACETAMINOPHEN (?:感冒.*咳嗽|咽喉痛|退烧)
+J06.9 急性上呼吸道感染 上呼吸道感染|上感|急性上感|急性上呼吸道感染未特指|急性上呼吸道感染不特指 ACETAMINOPHEN 咽喉痛
+A09 急性胃肠炎 急性肠胃炎|胃肠炎|肠胃炎|急性胃肠炎未分型 ORAL_REHYDRATION_SALTS 腹泻
+A09.0 感染性胃肠炎 急性感染性胃肠炎|感染性腹泻|感染性胃肠炎和结肠炎 ORAL_REHYDRATION_SALTS 腹泻
+A09.9 未特指病因的胃肠炎 病因未特指的胃肠炎|原因不明的胃肠炎|胃肠炎未特指 ORAL_REHYDRATION_SALTS 腹泻
 J02.9 急性咽炎 急性咽炎未特指|急性咽喉炎 CETYLPYRIDINIUM 咽喉痛及发炎
 R05 咳嗽 干咳|急性咳嗽 DEXTROMETHORPHAN ^镇咳。?$
 R07.0 咽痛 咽喉痛|喉痛 CETYLPYRIDINIUM,ACETAMINOPHEN 咽喉痛

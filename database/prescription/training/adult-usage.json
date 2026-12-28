@@ -222,5 +222,23 @@
     "minDays": 1,
     "maxDays": 3,
     "diagnoses": []
+  },
+  "EDU-ORS-DIORALYTE": {
+    "source": "Dioralyte Natural SmPC 4.2 · IDSA",
+    "reference": "教学演练范围为本次初始补液。每袋按产品说明溶于 200 mL 饮用水并少量分次饮用，后续按水合状态及持续丢失量评估。",
+    "doses": [
+      "1 袋"
+    ],
+    "route": "口服",
+    "counts": [
+      0
+    ],
+    "minDays": 1,
+    "maxDays": 1,
+    "diagnoses": [
+      "A09",
+      "A09.0",
+      "A09.9"
+    ]
   }
 }
