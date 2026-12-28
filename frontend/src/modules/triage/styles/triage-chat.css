@@ -30,15 +30,7 @@
 }
 .triage-page * { box-sizing: border-box; }
 
-/* —— 页头：左 = 医疗标识 + 系统名 + 功能名；右 = 用户信息 + 操作 —— */
-.page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.header-line { display: flex; align-items: center; gap: 12px; }
-.brand span { display: grid; place-items: center; width: 46px; height: 46px; font-size: 24px; background: #147269; color: white; border-radius: 14px; }
-.page-header h1 { margin: 0; font-size: 24px; line-height: 1.3; }
-.header-title { display: flex; flex-direction: column; gap: 2px; }
-.sub { margin: 0; color: var(--med-muted); font-size: 13px; }
-.user-pill { padding: 4px 12px; border: 1px solid var(--med-line); border-radius: 999px; background: white; color: var(--med-muted); font-size: 13px; }
-.header-actions { display: flex; align-items: center; gap: 12px; }
+/* 页头样式由公共组件 PageHeader（workspace.css）提供 */
 
 /* —— 聊天主卡片：外层页面与患者首页同宽，聊天内容区适当收窄保证阅读 —— */
 .alert-card, .chat-card, .input-card, .report-card { border-radius: var(--med-card-radius); }
@@ -119,7 +111,6 @@
 
 @media (max-width: 800px) {
   .triage-page { padding: 20px 4vw; gap: 16px; }
-  .header-line { align-items: flex-start; }
   .message-column { max-width: 84%; }
   .report-item { grid-template-columns: 4.5rem 1fr; }
   .chat-card-heading { flex-wrap: wrap; }
@@ -127,5 +118,4 @@
 @media (max-width: 640px) {
   .input-actions { flex-direction: column; gap: 8px; align-items: stretch; }
   .input-buttons { justify-content: flex-end; }
-  .header-actions { width: 100%; justify-content: flex-start; }
 }

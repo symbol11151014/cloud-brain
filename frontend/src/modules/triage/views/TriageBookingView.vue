@@ -1,18 +1,10 @@
 <template>
   <div class="booking-page">
-    <header class="page-header">
-      <div class="header-line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <div class="header-title">
-          <h1>云脑医疗 · 智能挂号</h1>
-          <p class="sub">选择科室、医生和就诊时段，确认后提交预约</p>
-        </div>
-      </div>
-      <div class="header-actions">
-        <span class="user-pill">患者 {{ auth.user?.patientId || '—' }}</span>
+    <PageHeader title="智能挂号" :user-name="`患者 ${auth.user?.patientId ?? '—'}`">
+      <template #actions>
         <el-button @click="backToChat">返回 AI 导诊</el-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <el-alert v-if="!sessionId" type="info" show-icon :closable="false" class="booking-alert"
       title="直接挂号"
@@ -252,6 +244,7 @@ import {
 } from '../api/triage'
 import { apiMessage, isNetworkError } from '../utils/apiError'
 import { useAuthStore } from '../../base/stores/auth'
+import PageHeader from '../../base/components/PageHeader.vue'
 import type {
   BookingRequest,
   DepartmentDTO,
@@ -499,4 +492,5 @@ function backToChat() {
 }
 </script>
 
+<style scoped src="../../base/views/workspace.css"></style>
 <style scoped src="../styles/triage-booking.css"></style>
