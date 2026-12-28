@@ -4,7 +4,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { queries, type S } from '../api/queries'
-import { STATUS_LABEL, slotText } from './format'
+import { displayStatus, slotText } from './format'
 
 const router = useRouter()
 
@@ -70,7 +70,7 @@ onMounted(load)
       <button v-else v-for="row in rows" :key="row.encounterId" class="row"
         @click="router.push('/patient/visits/' + row.encounterId)">
         {{ slotText(row.visitDate, row.timeSlot) }} · {{ row.departmentName }} · 第 {{ row.queueNumber }} 号 ·
-        {{ STATUS_LABEL[row.status] }}
+        {{ displayStatus(row.visitDate, row.status) }}
       </button>
     </section>
   </main>
