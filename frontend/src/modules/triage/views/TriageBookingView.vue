@@ -1,22 +1,14 @@
 <template>
   <div class="booking-page">
-    <header class="page-header">
-      <div>
-        <div class="eyebrow">预约挂号 · 就诊安排</div>
-        <h2>智能推荐与在线挂号</h2>
-        <p class="sub">选择科室、医生和就诊时段，确认后提交预约</p>
-      </div>
-      <el-button @click="backToChat">返回 AI 导诊</el-button>
-    </header>
+    <PageHeader title="智能挂号" :user-name="`患者 ${auth.user?.patientId ?? '—'}`">
+      <template #actions>
+        <el-button @click="backToChat">返回 AI 导诊</el-button>
+      </template>
+    </PageHeader>
 
-    <el-alert
-      v-if="!sessionId"
-      type="info"
-      show-icon
-      :closable="false"
+    <el-alert v-if="!sessionId" type="info" show-icon :closable="false" class="booking-alert"
       title="直接挂号"
       description="您已跳过 AI 导诊，下方展示全部可预约科室；也可以返回 AI 导诊获取智能推荐。"
-      class="booking-alert"
     />
 
     <el-steps :active="step" align-center finish-status="success" class="booking-steps">
@@ -204,7 +196,8 @@
               <el-descriptions-item label="状态">{{ statusLabel(result.status) }}</el-descriptions-item>
             </el-descriptions>
             <div class="receipt-actions">
-              <el-button type="primary" @click="viewRegistration">查看挂号详情</el-button>
+              <el-button type="primary" @click="router.push('/patient/visits')">进入我的就诊</el-button>
+              <el-button @click="viewRegistration">查看挂号详情</el-button>
               <el-button @click="finishBooking">完成</el-button>
             </div>
           </el-card>
@@ -250,6 +243,8 @@ import {
   TriageApiError,
 } from '../api/triage'
 import { apiMessage, isNetworkError } from '../utils/apiError'
+import { useAuthStore } from '../../base/stores/auth'
+import PageHeader from '../../base/components/PageHeader.vue'
 import type {
   BookingRequest,
   DepartmentDTO,
@@ -261,6 +256,7 @@ import type {
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const sessionId = ref(String(route.query.sessionId ?? ''))
 
 const step = ref(0)
@@ -496,4 +492,5 @@ function backToChat() {
 }
 </script>
 
+<style scoped src="../../base/views/workspace.css"></style>
 <style scoped src="../styles/triage-booking.css"></style>

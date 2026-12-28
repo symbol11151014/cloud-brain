@@ -1,16 +1,11 @@
 <template>
   <div class="triage-page">
-    <header class="page-header">
-      <div>
-        <div class="eyebrow">在线分诊 · 智能辅助</div>
-        <h2>AI 智能导诊</h2>
-        <p class="sub">描述您的不适，我会协助整理症状并提供就诊科室参考</p>
-      </div>
-      <div class="header-actions">
+    <PageHeader title="AI 智能导诊" :user-name="`患者 ${auth.user?.patientId ?? '—'}`">
+      <template #actions>
         <el-button :disabled="sending" @click="newSession">新建会话</el-button>
         <el-button type="danger" plain :disabled="sending" @click="logout">退出登录</el-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <el-alert
       v-if="errorMsg"
@@ -206,6 +201,7 @@ import { apiMessage, isNetworkError } from '../utils/apiError'
 import AssistantActions from '../components/AssistantActions.vue'
 // 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
 import { useAuthStore } from '../../base/stores/auth'
+import PageHeader from '../../base/components/PageHeader.vue'
 import type { ChatBubble, TriageSummaryDTO } from '../types/triage'
 
 const QUICK_QUESTIONS = [
@@ -494,4 +490,5 @@ function onHelp() {
 }
 </script>
 
+<style scoped src="../../base/views/workspace.css"></style>
 <style scoped src="../styles/triage-chat.css"></style>
