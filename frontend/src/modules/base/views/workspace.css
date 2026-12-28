@@ -38,6 +38,12 @@ dl { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:12px 0 0
 dt { color:#58717e; font-size:13px }
 dd { margin:0 }
 .blank { padding:70px 24px; text-align:center; color:#58717e }
+.badge { padding:2px 10px; border-radius:999px; font-size:13px; white-space:nowrap }
+.badge-waiting { background:#dcf4eb; color:#085744 }
+.badge-booked { background:#e3eef8; color:#1d4e89 }
+.badge-progress { background:#fff2dc; color:#8a5a00 }
+.badge-done { background:#e8f0ee; color:#3d5a55 }
+.badge-expired { background:#eef1f3; color:#58717e }
 .actions { justify-content:flex-end; flex-wrap:wrap }
 @media(max-width:800px) {
   .layout,.grid { grid-template-columns:1fr }
