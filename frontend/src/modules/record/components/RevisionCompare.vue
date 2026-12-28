@@ -24,12 +24,21 @@ function fields(r: S['RecordResult']): Record<string, string> {
     状态: r.summary.status === 'ARCHIVED' ? '已归档' : '草稿',
   }
 }
-// 先标记差异，再按勾选状态过滤，切换显示时无需重新请求。
+// 去掉两端相同的字符，只着色中间的修改范围。按字符遍历，避免拆开生僻字。
+function changeRange(a:string,b:string) {
+  const x=Array.from(a),y=Array.from(b)
+  let start=0,end=0
+  while(start<x.length && x[start]===y[start]) start++
+  while(end<Math.min(x.length,y.length)-start && x[x.length-1-end]===y[y.length-1-end]) end++
+  return {prefix:x.slice(0,start).join(''), removed:x.slice(start,x.length-end).join(''),
+    added:y.slice(start,y.length-end).join(''), suffix:x.slice(x.length-end).join('')}
+}
 const rows = computed(() => {
+  if(!props.versions.length) return []
   const before = fields(props.versions[left.value].snapshot)
   const after = fields(props.versions[right.value].snapshot)
   return Object.keys(before).map(label => ({
-    label, before: before[label], after: after[label], changed: before[label] !== after[label],
+    label, ...changeRange(before[label]||'',after[label]||''), changed: before[label] !== after[label],
   }))
 })
 const count = computed(() => rows.value.filter(r => r.changed).length)
@@ -50,14 +59,15 @@ function label(r: Revision) {
         <label>对比基准<select v-model="left"><option v-for="(v,i) in versions" :key="i" :value="i">{{ label(v) }}</option></select></label>
         <label>目标版本<select v-model="right"><option v-for="(v,i) in versions" :key="i" :value="i">{{ label(v) }}</option></select></label>
       </div>
+      <button @click="[left,right]=[right,left]">交换版本</button>
       <label><input type="checkbox" v-model="changesOnly"> 只看差异（{{ count }} 项）</label>
       <p v-if="!count && changesOnly">两个版本的内容相同。</p>
       <template v-for="row in rows" :key="row.label">
         <div v-if="!changesOnly || row.changed">
           <h4>{{ row.label }}</h4>
           <div class="values" :class="{ changed: row.changed }">
-            <div>{{ row.before || '未记录' }}</div>
-            <div>{{ row.after || '未记录' }}</div>
+            <div>{{ row.prefix }}<del v-if="row.removed">{{ row.removed }}</del>{{ row.suffix }}<span v-if="!row.prefix&&!row.removed&&!row.suffix">未记录</span></div>
+            <div>{{ row.prefix }}<ins v-if="row.added">{{ row.added }}</ins>{{ row.suffix }}<span v-if="!row.prefix&&!row.added&&!row.suffix">未记录</span></div>
           </div>
         </div>
       </template>
@@ -67,6 +77,8 @@ function label(r: Revision) {
 
 <style scoped>
 .compare { margin-top: 18px; font-size: 14px }
+button {border:1px solid #bcd6da;border-radius:6px;padding:6px 12px;background:white;color:#08665d;cursor:pointer;margin-right:12px}
+del {background:#ffd4bc;color:#832f1b} ins {background:#aeedce;color:#054c3f}
 .choices, .values { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
 select { display:block; width:100%; padding:9px 5px; margin:6px 0 14px; color:inherit; background:white; border:1px solid #cadce0; border-radius:6px }
 h4 { margin: 14px 0 6px }

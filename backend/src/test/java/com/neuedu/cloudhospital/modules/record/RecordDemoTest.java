@@ -38,8 +38,8 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named="DB_URL",matches="jdbc:mysql://127[.]0[.]0[.]1:[0-9]+/t43_demo([?].*)?")
 @ActiveProfiles({"record-test","t43-demo"})
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.DEFINED_PORT,properties={
-        "RECORD_AI_MODE=mock","hospital.ai.mode=mock","server.address=127.0.0.1","server.port=18043",
-        "spring.web.resources.static-locations=file:${T43_WEB:../frontend/dist}/",
+        "RECORD_AI_MODE=${T43_DEMO_AI:mock}","hospital.ai.mode=mock","server.address=127.0.0.1","server.port=18043",
+        "spring.web.resources.static-locations=file:${T43_WEB:../frontend/dist-record}/",
         "spring.datasource.url=${DB_URL}","spring.datasource.username=${DB_USERNAME}",
         "spring.datasource.password=${DB_PASSWORD}"})
 @Import(RecordDemoTest.LocalOnly.class)
@@ -61,6 +61,7 @@ class RecordDemoTest {
     @Import(Fixtures.class)
     static class LocalOnly implements WebMvcConfigurer {
         public void addViewControllers(ViewControllerRegistry r) {
+            r.addViewController("/record-demo").setViewName("forward:/index.html");
             r.addViewController("/record").setViewName("forward:/index.html");
         }
 
@@ -88,32 +89,18 @@ class RecordDemoTest {
     @RestController
     @org.springframework.context.annotation.Profile("record-test & t43-demo")
     static class Fixtures {
+        @org.springframework.beans.factory.annotation.Value("${RECORD_AI_MODE}")
+        String mode;
+
+        // 仅测试服务公开运行模式。密钥和服务地址不返回浏览器。
+        @GetMapping("/record-demo/mode")
+        Map<String,String> mode() { return Map.of("mode",mode); }
+
         final Map<Long,String> scenario=new java.util.concurrent.ConcurrentHashMap<>();
         final Set<Long> timeout=java.util.concurrent.ConcurrentHashMap.newKeySet();
         final Set<Long> failComplete=java.util.concurrent.ConcurrentHashMap.newKeySet();
         final Object lock=new Object();
 
-        // 只存在于测试类。每次新建演示就诊，保留此前的归档，避免重置误删数据。
-        @GetMapping(value="/record-demo",produces="text/html;charset=UTF-8")
-        String controls() {
-            return """
-             <!doctype html><meta charset="utf-8"><title>三组 · 离线复诊演示</title>
-             <style>body{max-width:720px;margin:8vh auto;font:16px/1.7 system-ui;color:#163c46;background:#eff6f5}
-             button,a{display:inline-block;border:0;border-radius:8px;background:#12675d;color:white;padding:12px;margin:6px;font:inherit;cursor:pointer}</style>
-             <h1>离线复诊演示 · 虚构患者</h1><p>本机测试专用。新开一轮使用新就诊号，历史记录不删除。</p>
-             <button onclick="fresh()">新开一轮</button><a id="go" target="_blank">进入工作台</a>
-             <p>先填写并复核，再切回这里模拟二组开方。返回病历页尝试归档，随后刷新来源、保存和重新审核。</p>
-             <button onclick="change('DRAFT')">新增处方草稿</button><button onclick="change('CONFIRMED')">确认处方</button>
-             <button onclick="change('TIMEOUT')">下一次质检超时</button><button onclick="change('FAIL')">下一次完成就诊失败</button>
-             <p id="msg"></p>
-             <script>
-             let id
-             function fresh(){id=Date.now();go.href='/record?encounterId='+id;msg.textContent='就诊 '+id+' · 直接挂号，无导诊摘要'}
-             async function change(step){const r=await fetch('/record-demo/'+id+'/'+step,{method:'POST'});msg.textContent=await r.text()}
-             fresh()
-             </script>
-             """;
-        }
         @PostMapping("/record-demo/{id}/{step}")
         String change(@PathVariable long id,@PathVariable String step) {
             synchronized(lock) {
@@ -171,6 +158,8 @@ class RecordDemoTest {
     /** 601 演示有确认处方的就诊，其余编号默认没有处方。等待期间可通过浏览器操作。 */
     @Test
     void serve() throws InterruptedException {
+        if (!Set.of("mock","deepseek").contains(fixtures.mode))
+            throw new IllegalArgumentException("T43_DEMO_AI 仅支持 mock 或 deepseek");
         when(patients.getPatient(101L)).thenReturn(new PatientDTO(101L,"MR-TEST","演示",Gender.UNKNOWN,null));
         when(encounters.getEncounter(anyLong())).thenAnswer(i->fixtures.encounter(i.getArgument(0)));
         // 用进程内的锁模拟同一时刻只有一个写入请求，不验证正式数据库的并发策略。
@@ -198,7 +187,8 @@ class RecordDemoTest {
         }).when(ai).inspect(any(),any(),anyList(),eq(false));
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(DOCTOR,null,List.of()));
         try {
-            if(!fixtures.records.isArchived(600L)) {
+            // 在线启动不自动发送历史内容或调用收费模型。
+            if("mock".equals(fixtures.mode) && !fixtures.records.isArchived(600L)) {
                 var c=new ClinicalInfoDTO(600L,"虚构复诊示例","上次门诊记录","模拟随访记录，待本次核实","模拟检查记录",List.of());
                 var content=new Buffer(c,"虚构历史意见，仅供演示",List.of(),List.of());
                 int seq=desk.save(600L,new SaveCopy(0,0,content),"sample-save");
@@ -210,7 +200,7 @@ class RecordDemoTest {
                 service.archive(entry.record().summary().recordId(),new ConfirmRequest(1,true),"sample-archive");
             }
         } finally { SecurityContextHolder.clearContext(); }
-        System.out.println("T4-3 demo ready http://127.0.0.1:18043/record-demo");
+        System.out.println("T4-3 demo ready http://127.0.0.1:18043/record-demo mode="+fixtures.mode);
         new CountDownLatch(1).await(Long.getLong("record.demo.seconds",1800L),TimeUnit.SECONDS);
     }
 }
