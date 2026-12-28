@@ -26,6 +26,18 @@ class TriageSafetyTest {
     }
 
     @Test
+    void correctsRepeatedComplaintQuestionOnlyForClearFirstSymptoms() {
+        var ai = new DeepSeekInterview(json, p -> "{\"action\":\"COMPLAINT\"}");
+        for (String text : List.of("鼻塞", "我有点牙疼。", "流鼻涕", "腹胀")) {
+            assertTrue(ai.next(List.of(text)).reply().contains("持续多久"));
+        }
+        for (String text : List.of("你好", "不舒服", "没有鼻塞", "鼻塞三天")) {
+            assertFalse(ai.next(List.of(text)).reply().contains("持续多久"));
+        }
+        assertFalse(ai.next(List.of("三天", "鼻塞")).reply().contains("持续多久"));
+    }
+
+    @Test
     void successfulTurnAfterTimeoutUsesModelAgain() {
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         var ai = new DeepSeekInterview(json, input -> {
