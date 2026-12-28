@@ -26,4 +26,6 @@ export interface ChatBubble {
   typing?: boolean
   /** 发送失败标记，界面据此显示重试按钮 */
   failed?: boolean
+  /** 失败消息的原文：重试按钮按气泡各自保存的原文重发，多条失败互不干扰 */
+  failedText?: string
 }

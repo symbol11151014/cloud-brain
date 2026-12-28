@@ -40,6 +40,11 @@
       </div>
 
       <el-scrollbar ref="scrollRef" height="430px" class="chat-scroll">
+        <div v-if="loadingHistory" class="chat-loading">
+          <span class="loading-dot"></span>
+          正在恢复上次会话…
+        </div>
+
         <div v-if="bubbles.length === 0 && !loadingHistory" class="chat-empty">
           <div class="empty-icon">＋</div>
           <b>从描述当前不适开始</b>
@@ -59,6 +64,13 @@
               <span>{{ bubble.content }}</span>
               <span v-if="bubble.typing" class="cursor">▌</span>
             </div>
+            <!-- 自然语言挂号协议的结构化附加区：快捷选择/确认按钮/成功回执（Z09） -->
+            <AssistantActions
+              v-if="bubble.sender === 'ASSISTANT' && !bubble.typing"
+              :content="bubble.content"
+              :interactive="canAct(bubble)"
+              @send="sendText"
+            />
             <el-button
               v-if="bubble.failed"
               size="small"
@@ -190,6 +202,8 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
+import { apiMessage, isNetworkError } from '../utils/apiError'
+import AssistantActions from '../components/AssistantActions.vue'
 // 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
 import { useAuthStore } from '../../base/stores/auth'
 import type { ChatBubble, TriageSummaryDTO } from '../types/triage'
@@ -236,8 +250,6 @@ const summary = ref<TriageSummaryDTO | null>(null)
 const reportLoading = ref(false)
 const scrollRef = ref()
 
-let failedText: string | null = null
-
 const hasDanger = computed(() => {
   if (!summary.value) return false
   return DANGER_PATTERN.test(summary.value.chiefComplaint)
@@ -279,8 +291,7 @@ function scrollBottom() {
 
 async function ensureSession(): Promise<string> {
   if (sessionId.value) return sessionId.value
-  // 请求前记录患者身份：响应返回后校验，期间退出登录/切换账号则丢弃结果，
-  // 防止旧请求返回覆盖新账号的会话缓存（组长 PR #15 审查意见 1）
+  // 请求前记录患者身份：响应返回后校验，期间退出登录/切换账号则丢弃结果（组长 PR #15 审查意见 1）
   const requesterId = currentPatientId()
   const session = await createSession()
   if (currentPatientId() !== requesterId) {
@@ -295,7 +306,6 @@ async function ensureSession(): Promise<string> {
 async function newSession() {
   bubbles.value = []
   summary.value = null
-  failedText = null
   errorMsg.value = ''
   sessionId.value = ''
   clearSessionCache()
@@ -303,7 +313,7 @@ async function newSession() {
     await ensureSession()
     pushBubble({ sender: 'ASSISTANT', content: '您好，我来陪您梳理情况。请先说说目前最主要的不适，以及大约从什么时候开始。' })
   } catch (error) {
-    errorMsg.value = error instanceof Error ? error.message : '创建会话失败'
+    errorMsg.value = apiMessage(error) || '创建会话失败，请稍后重试'
   }
 }
 
@@ -311,9 +321,7 @@ async function newSession() {
 async function logout() {
   try {
     await ElMessageBox.confirm('退出后将结束本次导诊，重新登录后可再次使用。', '退出登录', {
-      confirmButtonText: '退出',
-      cancelButtonText: '取消',
-      type: 'warning',
+      confirmButtonText: '退出', cancelButtonText: '取消', type: 'warning',
     })
   } catch {
     return // 用户取消
@@ -323,7 +331,6 @@ async function logout() {
   auth.logout()
   bubbles.value = []
   summary.value = null
-  failedText = null
   errorMsg.value = ''
   sessionId.value = ''
   if (sessionCacheKey) localStorage.removeItem(sessionCacheKey)
@@ -370,7 +377,6 @@ async function sendText(text: string) {
   try {
     const sid = await ensureSession()
     const reply = await sendMessage(sid, text)
-    failedText = null
     waitingReply.value = false
     // 当前接口整段返回，以打字机模拟流式输出；接入 SSE 时在此替换为增量追加。
     await typeOut(reply.content)
@@ -378,17 +384,22 @@ async function sendText(text: string) {
     waitingReply.value = false
     const status = httpStatus(error)
     if (status === 409) {
-      // 联调后端约定：问诊信息采集完成后会话关闭，再发消息返回 409（见 docs/development/triage-local.md）。
-      // 此时不需要重试，引导用户新建会话即可。
+      // 409 两种场景：摘要已生成（问诊结束）与并发更新（刷新重试）；绝不回退展示 axios 英文报错。
+      const detail = apiMessage(error)
       pushBubble({
         sender: 'ASSISTANT',
-        content: '本次问诊已经完成，信息已整理进导诊报告。如需新的问诊，请点击右上角「新建会话」。',
+        content: detail.includes('已更新')
+          ? '会话已在其他页面更新，请刷新页面后继续。'
+          : '本次问诊已经完成，信息已整理进导诊报告。如需新的问诊，请点击右上角「新建会话」。',
       })
       errorMsg.value = ''
     } else {
+      // 失败原文记在气泡上：多条消息同时失败时各自重试互不干扰
       mine.failed = true
-      failedText = text
-      errorMsg.value = error instanceof Error ? error.message : '发送失败，请重试'
+      mine.failedText = text
+      errorMsg.value = isNetworkError(error)
+        ? '网络连接异常，请检查网络后重试'
+        : apiMessage(error) || '发送失败，请稍后重试'
     }
   } finally {
     sending.value = false
@@ -406,22 +417,30 @@ function sendQuick(question: string) {
   if (!sending.value) void sendText(question)
 }
 
+/** 仅最后一条助手消息展示可点的快捷按钮；发送中禁用（打字中由模板 v-if 排除） */
+function canAct(bubble: ChatBubble): boolean {
+  return bubble.id === bubbles.value[bubbles.value.length - 1]?.id && !sending.value
+}
+
 async function retryFailed(bubble: ChatBubble) {
-  if (!failedText || sending.value) return
-  const text = failedText
-  failedText = null
+  if (!bubble.failedText || sending.value) return
+  const text = bubble.failedText
   bubbles.value = bubbles.value.filter((item) => item.id !== bubble.id)
   await sendText(text)
 }
 
 async function typeOut(fullText: string) {
   const bubble = pushBubble({ sender: 'ASSISTANT', content: '', typing: true })
+  // 打字速度按总时长自适应：上限约 6 秒放完，长回复不拖沓，短回复保留打字感
+  const step = Math.max(4, Math.min(22, 6000 / Math.max(fullText.length, 1)))
   for (const character of fullText) {
     bubble.content += character
-    await new Promise((resolve) => setTimeout(resolve, 22))
+    await new Promise((resolve) => setTimeout(resolve, step))
     scrollBottom()
   }
   bubble.typing = false
+  // 打字完成后快捷按钮/回执卡片才出现，补一次滚动保证附加区可见
+  scrollBottom()
 }
 
 async function makeReport() {
@@ -449,7 +468,7 @@ async function makeReport() {
       sessionId.value = ''
       clearSessionCache()
     } else {
-      errorMsg.value = error instanceof Error ? error.message : '生成报告失败'
+      errorMsg.value = apiMessage(error) || '生成报告失败，请稍后重试'
     }
   } finally {
     reportLoading.value = false
@@ -475,90 +494,4 @@ function onHelp() {
 }
 </script>
 
-<style scoped>
-.triage-page {
-  --med-primary: #137c72;
-  --med-primary-dark: #0f635d;
-  --med-ink: #183b4b;
-  --med-muted: #718793;
-  --med-line: #e2eceb;
-  --med-soft: #f2f8f7;
-  --med-card-radius: 18px;
-  --med-bubble-radius: 16px;
-  max-width: 54rem;
-  margin: 0 auto;
-  padding: 1.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  color: var(--med-ink);
-}
-.page-header, .header-actions, .chat-card-heading, .report-heading, .input-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .8rem;
-}
-.eyebrow { color: var(--med-primary); font-size: .76rem; font-weight: 700; letter-spacing: .08em; }
-.page-header h2 { margin: .25rem 0; font-size: 1.55rem; }
-.sub, .muted { color: var(--med-muted); }
-.sub { margin: 0; font-size: .9rem; }
-.alert-card, .chat-card, .input-card, .report-card { border-radius: var(--med-card-radius); }
-.chat-card, .report-card { border: 1px solid var(--med-line); }
-.chat-card-heading { justify-content: flex-start; padding-bottom: .8rem; border-bottom: 1px solid var(--med-line); }
-.chat-card-heading > div:nth-child(2), .report-heading > div:nth-child(2) { display: flex; flex-direction: column; gap: .2rem; }
-.chat-card-heading .muted, .report-heading span { font-size: .78rem; }
-.section-icon, .report-icon { width: 2.35rem; height: 2.35rem; display: grid; place-items: center; border-radius: 12px; background: var(--med-soft); color: var(--med-primary); font-weight: 800; }
-.session-pill { margin-left: auto; padding: .25rem .65rem; border-radius: 999px; background: var(--med-soft); color: var(--med-primary); font-size: .75rem; }
-.chat-scroll { padding: .7rem .2rem; }
-.chat-empty { min-height: 370px; display: flex; flex-direction: column; justify-content: center; align-items: center; color: var(--med-muted); }
-.chat-empty p { margin: .35rem 0; font-size: .88rem; }
-.empty-icon { width: 3rem; height: 3rem; display: grid; place-items: center; margin-bottom: .8rem; border-radius: 50%; color: var(--med-primary); background: var(--med-soft); font-size: 1.5rem; }
-.chat-row { display: flex; align-items: flex-end; gap: .55rem; margin: .9rem .3rem; }
-.row-left { justify-content: flex-start; }
-.row-right { justify-content: flex-end; }
-.avatar { flex: 0 0 2rem; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 50%; font-size: .75rem; font-weight: 700; }
-.avatar-ai { color: var(--med-primary-dark); background: #e4f2ef; }
-.avatar-user { color: #526778; background: #edf1f5; }
-.message-column { max-width: min(78%, 38rem); }
-.message-meta { margin: 0 .2rem .25rem; color: var(--med-muted); font-size: .72rem; }
-.row-right .message-meta { text-align: right; }
-.bubble { padding: .7rem .9rem; border-radius: var(--med-bubble-radius); line-height: 1.7; font-size: .92rem; white-space: pre-wrap; }
-.bubble-ai { color: var(--med-ink); background: #f3f8f7; border: 1px solid var(--med-line); border-bottom-left-radius: 5px; }
-.bubble-user { color: white; background: var(--med-primary); border-bottom-right-radius: 5px; }
-.cursor { animation: blink 1s steps(1) infinite; }
-@keyframes blink { 50% { opacity: 0; } }
-.retry-btn { margin-top: .4rem; }
-.thinking { display: flex; gap: .25rem; min-width: 3.5rem; justify-content: center; }
-.thinking span { width: .35rem; height: .35rem; border-radius: 50%; background: #8aa9a3; animation: pulse 1s infinite alternate; }
-.thinking span:nth-child(2) { animation-delay: .2s; }
-.thinking span:nth-child(3) { animation-delay: .4s; }
-@keyframes pulse { to { opacity: .25; transform: translateY(-3px); } }
-.quick-block { padding-top: .8rem; border-top: 1px solid var(--med-line); }
-.quick-label { color: var(--med-muted); font-size: .75rem; }
-.quick-row { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .5rem; }
-.quick-tag { cursor: pointer; border-radius: 999px; }
-.input-card { padding: .8rem; border: 1px solid var(--med-line); background: white; box-shadow: 0 5px 18px #193f4d0a; }
-.input-actions { margin-top: .55rem; display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
-.input-buttons { display: flex; align-items: center; gap: .8rem; }
-.input-note, .disclaimer { color: var(--med-muted); font-size: .74rem; }
-.report-heading { justify-content: flex-start; }
-.danger-alert { margin-bottom: 1rem; }
-.report-item { display: grid; grid-template-columns: 6rem 1fr; gap: .8rem; padding: .8rem 0; border-bottom: 1px solid var(--med-line); }
-.report-label { color: var(--med-muted); font-size: .84rem; }
-.report-value { line-height: 1.6; }
-.symptom-tags { display: flex; flex-wrap: wrap; gap: .4rem; }
-.advice-note { margin: 1rem 0; padding: .9rem 1rem; border-radius: 12px; background: var(--med-soft); }
-.advice-note b { color: var(--med-primary-dark); }
-.advice-note p { margin: .4rem 0; line-height: 1.6; }
-.advice-note small { color: var(--med-muted); line-height: 1.5; }
-.disclaimer { text-align: center; margin: 0; }
-.help-link { margin-left: .25rem; color: var(--med-primary); }
-@media (max-width: 640px) {
-  .triage-page { padding: 1rem; }
-  .page-header { align-items: flex-start; flex-direction: column; }
-  .header-actions { width: 100%; justify-content: flex-start; }
-  .message-column { max-width: 84%; }
-  .report-item { grid-template-columns: 4.5rem 1fr; }
-}
-</style>
+<style scoped src="../styles/triage-chat.css"></style>
