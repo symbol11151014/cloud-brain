@@ -479,9 +479,36 @@ function finishBooking() {
 }
 
 function onDetailClosed() {
-  // 挂号回执关闭后回 AI 导诊聊天页（聊天里有回执卡片和「查看挂号详情」入口），
+  // 挂号回执关闭后回 AI 导诊聊天页，并带上挂号结果（挂号编号/就诊编号/场次信息）：
+  // 聊天页据此展示挂号成功卡片并把报告按钮切为「已挂号 · 查看就诊详情」，避免患者重复预约；
   // 不再停留在选科室步骤，避免患者误以为要再挂一次
-  if (detailMode.value === 'receipt') backToChat()
+  if (detailMode.value !== 'receipt') return
+  const booked = result.value
+  const chosenInfo = chosen.value
+  if (!booked?.registrationId || !booked?.encounterId) {
+    backToChat()
+    return
+  }
+  const slotText = chosenInfo
+    ? (scheduleSessionLabel(chosenInfo.schedule.scheduleId) || slotLabel(chosenInfo.schedule.timeSlot))
+    : ''
+  const label = chosenInfo
+    ? `${chosenInfo.departmentName} ${chosenInfo.doctor.name} ${chosenInfo.schedule.visitDate} ${slotText}`.trim()
+    : '本次挂号'
+  // 回执本地持久化（按会话）：聊天页刷新/返回后仍能恢复挂号成功卡片与「已挂号」按钮状态
+  const receiptContent = `挂号成功：${label}。挂号编号：${booked.registrationId}，就诊编号：${booked.encounterId}。`
+  try {
+    localStorage.setItem(`triage-receipt-${String(route.query.sessionId ?? '')}`, receiptContent)
+  } catch { /* 隐私模式等场景 localStorage 不可用时忽略，回跳参数仍生效 */ }
+  void router.push({
+    path: '/triage/chat',
+    query: {
+      booked: '1',
+      registrationId: String(booked.registrationId),
+      encounterId: String(booked.encounterId),
+      label,
+    },
+  })
 }
 
 function backToChat() {

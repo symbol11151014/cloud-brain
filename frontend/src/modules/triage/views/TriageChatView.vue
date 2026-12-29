@@ -205,7 +205,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
 import { apiMessage, isNetworkError } from '../utils/apiError'
@@ -245,6 +245,7 @@ function clearSessionCache() {
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const sessionId = ref('')
 const draft = ref('')
@@ -395,6 +396,38 @@ onMounted(async () => {
   } finally {
     loadingHistory.value = false
   }
+
+  // 摘要按会话本地持久化：刷新/返回后恢复报告卡（历史消息接口不提供摘要）
+  try {
+    const savedSummary = localStorage.getItem(`triage-summary-${sessionId.value}`)
+    if (savedSummary) summary.value = JSON.parse(savedSummary) as TriageSummaryDTO
+  } catch { /* 解析失败或不可用时跳过，报告卡保持隐藏 */ }
+
+  // 挂号成功卡片恢复（按会话持久化在 localStorage）：
+  // 历史消息接口不存挂号回执，刷新/返回后凭本地回执补插卡片，报告按钮据此切「已挂号 · 查看就诊详情」；
+  // 已有相同回执时跳过，防止重复插入
+  try {
+    const receipt = localStorage.getItem(`triage-receipt-${sessionId.value}`)
+    if (receipt && !bubbles.value.some((b) => b.content === receipt)) {
+      pushBubble({ sender: 'ASSISTANT', content: receipt })
+    }
+  } catch { /* localStorage 不可用时跳过恢复 */ }
+
+  // 挂号页挂号成功后带状态回跳：插入挂号成功卡片并持久化回执，随后清掉 query 防止刷新重复插入
+  const bookedReg = String(route.query.registrationId ?? '')
+  const bookedEnc = String(route.query.encounterId ?? '')
+  if (route.query.booked === '1' && /^[1-9][0-9]*$/.test(bookedReg) && /^[1-9][0-9]*$/.test(bookedEnc)) {
+    const label = String(route.query.label ?? '').trim() || '本次挂号'
+    const receiptContent = `挂号成功：${label}。挂号编号：${bookedReg}，就诊编号：${bookedEnc}。`
+    try {
+      localStorage.setItem(`triage-receipt-${sessionId.value}`, receiptContent)
+    } catch { /* 忽略 */ }
+    if (!bubbles.value.some((b) => b.content === receiptContent)) {
+      pushBubble({ sender: 'ASSISTANT', content: receiptContent })
+    }
+    await nextTick()
+    void router.replace({ path: '/triage/chat' })
+  }
 })
 
 async function sendText(text: string) {
@@ -484,6 +517,10 @@ async function makeReport() {
     const result = await getSummary(requestSessionId)
     if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
     summary.value = result
+    // 摘要按会话本地持久化：刷新/返回后报告卡仍在，问题⑤的「已挂号」按钮状态才能完整生效
+    try {
+      localStorage.setItem(`triage-summary-${requestSessionId}`, JSON.stringify(result))
+    } catch { /* localStorage 不可用时跳过 */ }
   } catch (error) {
     // 患者或会话已变化：旧请求的任何结果（含错误提示）都不得影响当前会话
     if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
