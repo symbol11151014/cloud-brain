@@ -125,6 +125,9 @@ class RegistrationServiceTransactionTest {
         when(store.insertRegistration(any(), anyLong(), anyLong(), anyString(), anyString(), anyInt()))
                 .thenReturn(501L);
         when(store.insertEncounter(anyLong(), anyLong(), anyLong(), anyLong())).thenReturn(601L);
+        when(store.registration(anyLong())).thenAnswer(invocation -> Optional.of(new RegistrationDTO(
+                invocation.getArgument(0), 101L, SCHEDULE_ID, 601L, null,
+                com.neuedu.cloudhospital.shared.enums.RegistrationStatus.BOOKED)));
         RegistrationService service = new RegistrationService(
                 store, database.quota(), patients, doctors, interviews);
 

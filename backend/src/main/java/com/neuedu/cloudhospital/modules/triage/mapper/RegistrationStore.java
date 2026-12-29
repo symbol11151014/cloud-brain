@@ -83,6 +83,7 @@ public class RegistrationStore {
             rs.getLong("patient_id"),
             rs.getLong("schedule_id"),
             rs.getLong("encounter_id"),
+            rs.getObject("session_id", Long.class),
             RegistrationStatus.valueOf(rs.getString("registration_status")));
 
     private final JdbcTemplate db;
@@ -118,7 +119,7 @@ public class RegistrationStore {
     public Optional<RegistrationDTO> registration(long registrationId) {
         return db.query("""
                 SELECT r.id AS registration_id, r.patient_id, r.schedule_id,
-                       e.id AS encounter_id, r.status AS registration_status
+                       e.id AS encounter_id, r.session_id, r.status AS registration_status
                 FROM triage_registration r
                 JOIN base_encounter e ON e.registration_id = r.id
                 WHERE r.id = ?

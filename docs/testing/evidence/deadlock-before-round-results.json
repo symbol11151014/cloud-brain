@@ -1,0 +1,54 @@
+[
+  [
+    {
+      "patient": 101,
+      "scheduleId": 410,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "8678cadb-9aa4-4264-9b68-bdd95388d83b",
+      "data": {
+        "registrationId": "1",
+        "patientId": "101",
+        "scheduleId": "410",
+        "encounterId": "1",
+        "status": "BOOKED"
+      }
+    },
+    {
+      "patient": 102,
+      "scheduleId": 414,
+      "http": 500,
+      "code": 10000,
+      "message": "服务器内部错误",
+      "traceId": "36a77ba489774a0b",
+      "data": null
+    }
+  ],
+  [
+    {
+      "patient": 101,
+      "scheduleId": 410,
+      "http": 500,
+      "code": 10000,
+      "message": "服务器内部错误",
+      "traceId": "ea81615772f148ff",
+      "data": null
+    },
+    {
+      "patient": 102,
+      "scheduleId": 414,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "d71cdcb4-ef54-4acf-8acc-6127a9929d44",
+      "data": {
+        "registrationId": "1",
+        "patientId": "102",
+        "scheduleId": "414",
+        "encounterId": "1",
+        "status": "BOOKED"
+      }
+    }
+  ]
+]

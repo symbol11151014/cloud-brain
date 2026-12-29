@@ -965,6 +965,11 @@ export interface components {
              * @example 601
              */
             encounterId: string;
+            /**
+             * @description 导诊会话编号，以挂号记录的数据库值为准；直接挂号时为空并省略此字段
+             * @example 701
+             */
+            sessionId?: string;
             /** @description 挂号状态 */
             status: components["schemas"]["RegistrationStatus"];
         };
@@ -3193,6 +3198,7 @@ export interface operations {
                      *         "patientId": "101",
                      *         "scheduleId": "401",
                      *         "encounterId": "601",
+                     *         "sessionId": "701",
                      *         "status": "BOOKED"
                      *       },
                      *       "traceId": "test-trace-001"
@@ -3250,6 +3256,7 @@ export interface operations {
                      *         "patientId": "101",
                      *         "scheduleId": "401",
                      *         "encounterId": "601",
+                     *         "sessionId": "701",
                      *         "status": "BOOKED"
                      *       },
                      *       "traceId": "test-trace-001"
