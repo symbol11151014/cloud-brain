@@ -44,18 +44,23 @@ public final class OfflineTriageInterview {
             return ask("请描述您最主要的不适。");
         }
         String complaint = messages.get(index - 1);
+        var symptoms = new java.util.LinkedHashSet<String>();
+        symptoms.add(symptom);
         if (elapsed == null) {
             if (messages.size() == index) {
                 return ask("这种不适持续多久了？不确定可以回答“不清楚”。");
             }
-            var duration = DURATION.matcher(messages.get(index++));
+            String answer = messages.get(index++);
+            var duration = DURATION.matcher(answer);
             elapsed = duration.find() ? duration.group() : null;
+            if (elapsed != null) {
+                String extra = answer.substring(duration.end()).replaceFirst("^[了，,。 ]+", "");
+                if (!extra.isBlank() && !NONE.matcher(extra).matches()) symptoms.add(extra);
+            }
         }
         if (messages.size() == index) {
             return ask("还有其他不适吗？没有可以回答“没有”。");
         }
-        var symptoms = new java.util.LinkedHashSet<String>();
-        symptoms.add(symptom);
         messages.subList(index, messages.size()).stream()
                 .filter(text -> !NONE.matcher(text).matches()).forEach(symptoms::add);
         var summary = new TriageSummaryDTO(null, complaint, List.copyOf(symptoms), elapsed, null);

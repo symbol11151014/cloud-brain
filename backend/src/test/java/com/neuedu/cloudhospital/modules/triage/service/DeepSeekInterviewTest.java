@@ -8,6 +8,25 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DeepSeekInterviewTest {
+    @Test
+    void preservesSymptomTimesAndOnlyUsesCatalogIds() {
+        var ai = new DeepSeekInterview(new ObjectMapper(), prompt -> """
+                {"action":"DONE","chief":"咳嗽","duration":"三天","symptoms":["咳嗽","嗓子疼","37.5度"],"department":"呼吸内科"}
+                """);
+        var history = List.of("咳嗽", "三天，昨天开始嗓子疼，今天早上量体温37.5度");
+        var summary = ai.next(history, java.util.Map.of("呼吸内科", 302L)).summary().orElseThrow();
+        assertEquals(302L, summary.recommendedDepartmentId());
+        assertEquals(List.of("咳嗽", "昨天开始嗓子疼", "今天早上量体温37.5度"), summary.symptoms());
+        assertTrue(ai.next(history, java.util.Map.of("内科", 301L)).summary().orElseThrow().recommendedDepartmentId() == null);
+    }
+
+    @Test
+    void asksAboutReportedSymptomAndRetainsOfflineDetails() {
+        var ai = new DeepSeekInterview(new ObjectMapper(), p -> "{\"action\":\"DURATION\"}");
+        assertTrue(ai.next(List.of("我最近一直咳嗽")).reply().contains("咳嗽持续多久"));
+        var offline = new OfflineTriageInterview().next(List.of("咳嗽", "持续三天了，还有点嗓子疼。", "没有"));
+        assertTrue(offline.reply().contains("嗓子疼"));
+    }
     private final ObjectMapper json = new ObjectMapper();
 
     @Test

@@ -10,6 +10,7 @@ import com.neuedu.cloudhospital.common.exception.ErrorCode;
 import com.neuedu.cloudhospital.modules.base.entity.BaseSchedule;
 import com.neuedu.cloudhospital.modules.base.mapper.BaseScheduleMapper;
 import com.neuedu.cloudhospital.modules.base.service.impl.ScheduleQuotaServiceImpl;
+import java.time.LocalDate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -75,6 +76,19 @@ class ScheduleQuotaServiceImplTest {
     }
 
     @Test
+    void reserveOnExpiredSlotIsUnprocessable() {
+        BaseSchedule expired = schedule(10, 3);
+        expired.setVisitDate(LocalDate.now().minusDays(1));
+        when(mapper.selectById(405L)).thenReturn(expired);
+
+        assertThatThrownBy(() -> service.reserve(405L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("截止")
+                .extracting(ex -> ((BizException) ex).errorCode())
+                .isEqualTo(ErrorCode.UNPROCESSABLE);
+    }
+
+    @Test
     void brokenInvariantIsNotSwallowed() {
         when(mapper.selectById(401L)).thenReturn(schedule(10, 6), schedule(10, 11));
         when(mapper.decreaseRemaining(401L)).thenReturn(1);
@@ -90,6 +104,8 @@ class ScheduleQuotaServiceImplTest {
         entity.setQuota(quota);
         entity.setRemainingQuota(remaining);
         entity.setTimeSlot("MORNING");
+        // 默认给未来日期，保证既有用例不受“时段已截止”规则影响；过期场景单独构造
+        entity.setVisitDate(LocalDate.now().plusDays(1));
         return entity;
     }
 }

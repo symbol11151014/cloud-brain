@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { useAuthStore } from '../stores/auth'
 import { queries, type S } from '../api/queries'
+import PageHeader from '../components/PageHeader.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -13,12 +14,12 @@ const busy = ref(false)
 const error = ref('')
 const profile = ref<S['PatientDTO']>()
 
-// 已上线入口直连对应页面；历史导诊会话列表契约尚未提供（张潇予），先落建设中占位页。
+// 全部入口已接通对应页面；会话摘要由导诊契约提供，挂号流程页由 triage 模块提供。
 const entries = [
   { title: 'AI 导诊', desc: '与导诊助手对话，智能推荐科室与医生', to: '/triage/chat' },
   { title: '直接挂号', desc: '选择科室、医生与排班，直接预约号源', to: '/triage/booking' },
   { title: '我的就诊', desc: '查看历史挂号记录与就诊状态', to: '/patient/visits' },
-  { title: '历史导诊', desc: '回看历史导诊会话与导诊报告', to: '/building?from=历史导诊' },
+  { title: '历史导诊', desc: '回看历史导诊会话与导诊报告', to: '/patient/triage-history' },
   { title: '个人中心', desc: '查看个人资料与患者档案', to: '/patient/profile' },
 ]
 
@@ -49,13 +50,11 @@ function leave() {
 
 <template>
   <main class="base">
-    <header>
-      <div class="line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>患者首页</h1>
-      </div>
-      <button @click="leave">退出登录</button>
-    </header>
+    <PageHeader title="患者首页" :user-name="profile?.name">
+      <template #actions>
+        <button @click="leave">退出登录</button>
+      </template>
+    </PageHeader>
 
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
     <div v-else-if="busy" class="banner" role="status">正在读取基础信息…</div>

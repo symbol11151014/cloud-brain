@@ -6,7 +6,10 @@ package com.neuedu.cloudhospital.modules.base.service;
  */
 public interface ScheduleQuotaService {
 
-    /** 条件扣减一个号，返回扣减后的剩余号源；号源已满抛 409 / 10009。 */
+    /**
+     * 条件扣减一个号，返回扣减后的剩余号源；号源已满抛 409 / 10009。
+     * 时段已过挂号截止时间抛 422 / 10022（口径见 ScheduleTimeRule），避免预约过期排班。
+     */
     int reserve(Long scheduleId);
 
     /** 释放一个号，返回释放后的剩余号源；已无占用可释放抛 409 / 10009。 */

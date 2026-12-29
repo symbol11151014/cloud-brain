@@ -15,7 +15,10 @@ import static org.mockito.Mockito.when;
 
 import com.neuedu.cloudhospital.common.exception.BizException;
 import com.neuedu.cloudhospital.common.exception.ErrorCode;
+import com.neuedu.cloudhospital.modules.base.entity.BaseSchedule;
+import com.neuedu.cloudhospital.modules.base.mapper.BaseScheduleMapper;
 import com.neuedu.cloudhospital.modules.base.service.ScheduleQuotaService;
+import com.neuedu.cloudhospital.modules.base.service.impl.ScheduleQuotaServiceImpl;
 import com.neuedu.cloudhospital.modules.triage.mapper.RegistrationStore;
 import com.neuedu.cloudhospital.shared.api.DoctorQueryApi;
 import com.neuedu.cloudhospital.shared.api.PatientQueryApi;
@@ -63,6 +66,50 @@ class RegistrationServiceTransactionTest {
                 .hasMessageContaining("模拟就诊写入前");
 
         assertThat(database.remaining()).isEqualTo(1);
+    }
+
+    @Test
+    void expiredScheduleUsesSharedQuotaRuleAndDoesNotWriteRegistrationOrEncounter() {
+        TestDatabase database = database(1);
+        RegistrationStore store = mock(RegistrationStore.class);
+        PatientQueryApi patients = mock(PatientQueryApi.class);
+        DoctorQueryApi doctors = mock(DoctorQueryApi.class);
+        BaseScheduleMapper schedules = mock(BaseScheduleMapper.class);
+        InterviewService interviews = mock(InterviewService.class);
+        stubBooking(store, patients, doctors);
+        when(store.schedule(SCHEDULE_ID)).thenReturn(Optional.of(new RegistrationStore.ScheduleSnapshot(
+                SCHEDULE_ID, 201L, 301L, LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1))));
+        BaseSchedule expired = new BaseSchedule();
+        expired.setId(SCHEDULE_ID);
+        expired.setDoctorId(201L);
+        expired.setDepartmentId(301L);
+        expired.setQuota(1);
+        expired.setRemainingQuota(1);
+        expired.setVisitDate(LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1));
+        expired.setTimeSlot("MORNING");
+        when(schedules.selectById(SCHEDULE_ID)).thenReturn(expired);
+        ScheduleQuotaService sharedQuota = new ScheduleQuotaServiceImpl(schedules);
+        RegistrationService service = new RegistrationService(
+                store, sharedQuota, patients, doctors, interviews);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> database.transactions().execute(status -> {
+                    RegistrationServiceTest.authenticatePatient(101L);
+                    return service.create("401", null, true, "expired-key");
+                }))
+                .isInstanceOf(BizException.class)
+                .satisfies(ex -> {
+                    var error = ((BizException) ex).errorCode();
+                    assertThat(error).isEqualTo(ErrorCode.UNPROCESSABLE);
+                    assertThat(error.status().value()).isEqualTo(422);
+                    assertThat(error.code()).isEqualTo(10022);
+                });
+
+        assertThat(database.remaining()).isEqualTo(1);
+        verify(schedules, org.mockito.Mockito.never()).decreaseRemaining(SCHEDULE_ID);
+        verify(store, org.mockito.Mockito.never()).nextQueueNumber(anyLong());
+        verify(store, org.mockito.Mockito.never()).insertRegistration(
+                any(), anyLong(), anyLong(), anyString(), anyString(), anyInt());
+        verify(store, org.mockito.Mockito.never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
     }
 
     @Test

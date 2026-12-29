@@ -5,6 +5,7 @@ import com.neuedu.cloudhospital.common.exception.BizException;
 import com.neuedu.cloudhospital.modules.triage.service.InterviewService;
 import com.neuedu.cloudhospital.modules.triage.service.RegistrationService;
 import com.neuedu.cloudhospital.shared.dto.RegistrationDTO;
+import com.fasterxml.jackson.annotation.JsonSetter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
@@ -30,10 +31,42 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @Profile({"mysql", "prod"})
 @RequestMapping("/api/v1/triage/registrations")
 public class RegistrationController {
-    public record Input(
-            @Pattern(regexp = "^[1-9][0-9]{0,18}$") String sessionId,
-            @NotBlank @Pattern(regexp = "^[1-9][0-9]{0,18}$") String scheduleId,
-            @NotNull @AssertTrue Boolean confirmed) {}
+    public static class Input {
+        @Pattern(regexp = "^[1-9][0-9]{0,18}$")
+        private String sessionId;
+        private boolean sessionIdProvided;
+        @NotBlank @Pattern(regexp = "^[1-9][0-9]{0,18}$")
+        private String scheduleId;
+        @NotNull @AssertTrue
+        private Boolean confirmed;
+
+        public Input() {}
+
+        @JsonSetter("sessionId")
+        public void setSessionId(String sessionId) {
+            this.sessionIdProvided = true;
+            this.sessionId = sessionId;
+        }
+
+        @JsonSetter("scheduleId")
+        public void setScheduleId(String scheduleId) {
+            this.scheduleId = scheduleId;
+        }
+
+        @JsonSetter("confirmed")
+        public void setConfirmed(Boolean confirmed) {
+            this.confirmed = confirmed;
+        }
+
+        @AssertTrue
+        public boolean isSessionIdValidWhenProvided() {
+            return !sessionIdProvided || (sessionId != null && !sessionId.isBlank());
+        }
+
+        public String sessionId() { return sessionId; }
+        public String scheduleId() { return scheduleId; }
+        public Boolean confirmed() { return confirmed; }
+    }
 
     private final RegistrationService service;
 

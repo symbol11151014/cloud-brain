@@ -22,6 +22,10 @@ export default [
     component: () => import('./views/PatientProfileView.vue'), meta: { roles: ['PATIENT'] },
   },
   {
+    path: '/patient/triage-history', name: 'base-patient-triage-history',
+    component: () => import('./views/PatientTriageHistoryView.vue'), meta: { roles: ['PATIENT'] },
+  },
+  {
     path: '/doctor/waiting', name: 'base-doctor-waiting',
     component: () => import('./views/DoctorQueueView.vue'), meta: { roles: ['DOCTOR'] },
   },

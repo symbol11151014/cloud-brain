@@ -1,0 +1,18 @@
+﻿{
+    "date":  "2026-12-27",
+    "encounterId":  2,
+    "patientId":  101,
+    "doctorId":  202,
+    "archivedRecordFixture":  true,
+    "prescriptionDraftGuard":  "PASS",
+    "completeHttp":  200,
+    "completeStatus":  "COMPLETED",
+    "replayHttp":  200,
+    "replayStatus":  "COMPLETED",
+    "registrationStatus":  "CHECKED_IN",
+    "encounterHistoryContainsEncounter":  true,
+    "archivedRecordHistoryTotal":  1,
+    "finalEncounterStatus":  "COMPLETED",
+    "passed":  true,
+    "note":  "Third-party archived/draft states were SQL fixtures; full record and prescription UI workflows still require separate end-to-end testing."
+}

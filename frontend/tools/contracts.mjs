@@ -89,7 +89,7 @@ ${pretty(success)}${op.responses[204] ? '\n**204 No Content**　' + op.responses
   }
 }
 
-assert.deepEqual(groups.map(g => g.length), [11, 9, 11, 11])
+assert.deepEqual(groups.map(g => g.length), [11, 10, 11, 11])
 const files = ['公共接口文档', 'AI导诊接口文档', '处方助手接口文档', '病历助手接口文档']
 groups.forEach((group, i) => {
   const num = String(i + 6).padStart(2, '0')

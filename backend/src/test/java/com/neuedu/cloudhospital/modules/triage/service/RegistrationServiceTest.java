@@ -10,6 +10,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.neuedu.cloudhospital.common.exception.BizException;
+import com.neuedu.cloudhospital.common.exception.ErrorCode;
 import com.neuedu.cloudhospital.modules.base.service.ScheduleQuotaService;
 import com.neuedu.cloudhospital.modules.triage.mapper.RegistrationStore;
 import com.neuedu.cloudhospital.shared.api.DoctorQueryApi;
@@ -103,21 +105,45 @@ class RegistrationServiceTest {
     }
 
     @Test
-    void completedIdempotentReplayReturnsOriginalRegistrationBeforeReadingSession() {
-        RegistrationDTO original = new RegistrationDTO(501L, PATIENT_ID, SCHEDULE_ID, 601L,
-                RegistrationStatus.BOOKED);
+    void completedIdempotentReplayReturnsSameRegistrationAndLatestStatusBeforeReadingSession() {
+        RegistrationDTO current = new RegistrationDTO(501L, PATIENT_ID, SCHEDULE_ID, 601L,
+                RegistrationStatus.CHECKED_IN);
         when(store.claim(eq(PATIENT_ID), eq("replay-key"), anyString())).thenAnswer(invocation ->
                 new RegistrationStore.IdempotencyClaim(invocation.getArgument(2), 501L));
-        when(store.registration(501L)).thenReturn(Optional.of(original));
+        when(store.registration(501L)).thenReturn(Optional.of(current));
 
         RegistrationDTO replay = service.create("401", "701", true, "replay-key");
 
-        assertThat(replay).isEqualTo(original);
+        assertThat(replay.registrationId()).isEqualTo(501L);
+        assertThat(replay.encounterId()).isEqualTo(601L);
+        assertThat(replay.status()).isEqualTo(RegistrationStatus.CHECKED_IN);
         verify(patients, never()).getPatient(anyLong());
         verify(interviews, never()).verifyOwnership(anyLong(), anyLong());
         verify(interviews, never()).summary(anyLong());
         verify(store, never()).schedule(anyLong());
         verify(quota, never()).reserve(anyLong());
+        verify(store, never()).insertRegistration(
+                anyLong(), anyLong(), anyLong(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void sameKeyWithDifferentRequestContentConflictsBeforeAnyRegistrationWork() {
+        when(store.claim(eq(PATIENT_ID), eq("replay-key"), anyString()))
+                .thenReturn(new RegistrationStore.IdempotencyClaim("different-request-hash", 501L));
+
+        assertThatThrownBy(() -> service.create("401", null, true, "replay-key"))
+                .isInstanceOf(RegistrationService.Failure.class)
+                .satisfies(error -> {
+                    var failure = (RegistrationService.Failure) error;
+                    assertThat(failure.status).isEqualTo(409);
+                    assertThat(failure.code).isEqualTo(10009);
+                });
+
+        verify(store, never()).registration(anyLong());
+        verify(patients, never()).getPatient(anyLong());
+        verify(quota, never()).reserve(anyLong());
+        verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
     }
 
     @Test
@@ -131,6 +157,49 @@ class RegistrationServiceTest {
         verify(store, never()).nextQueueNumber(anyLong());
         verify(store, never()).insertRegistration(
                 anyLong(), anyLong(), anyLong(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void expiredScheduleIsRejectedByQuotaServiceWithoutCreatingRegistrationOrEncounter() {
+        when(store.schedule(SCHEDULE_ID)).thenReturn(Optional.of(new RegistrationStore.ScheduleSnapshot(
+                SCHEDULE_ID, 201L, 301L, LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1))));
+        org.mockito.Mockito.doThrow(BizException.unprocessable("该排班时段已截止"))
+                .when(quota).reserve(SCHEDULE_ID);
+
+        assertThatThrownBy(() -> service.create("401", null, true, "expired-key"))
+                .isInstanceOf(BizException.class)
+                .satisfies(ex -> {
+                    var error = ((BizException) ex).errorCode();
+                    assertThat(error).isEqualTo(ErrorCode.UNPROCESSABLE);
+                    assertThat(error.status().value()).isEqualTo(422);
+                    assertThat(error.code()).isEqualTo(10022);
+                });
+
+        verify(quota).reserve(SCHEDULE_ID);
+        verify(store, never()).nextQueueNumber(anyLong());
+        verify(store, never()).insertRegistration(
+                anyLong(), anyLong(), anyLong(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void invalidIdempotencyKeysAreRejectedBeforeClaimingOrReservingQuota() {
+        List<String> invalidKeys = List.of(
+                "has space", " leading", "trailing ", "dot.key", "中文键", "", "a".repeat(129));
+
+        for (String key : invalidKeys) {
+            assertThatThrownBy(() -> service.create("401", null, true, key))
+                    .isInstanceOf(RegistrationService.Failure.class)
+                    .satisfies(error -> {
+                        var failure = (RegistrationService.Failure) error;
+                        assertThat(failure.status).isEqualTo(400);
+                        assertThat(failure.code).isEqualTo(10001);
+                    });
+        }
+
+        verify(store, never()).claim(anyLong(), anyString(), anyString());
+        verify(quota, never()).reserve(anyLong());
         verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
     }
 

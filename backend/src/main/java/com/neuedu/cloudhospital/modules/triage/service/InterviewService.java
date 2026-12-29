@@ -29,12 +29,19 @@ public class InterviewService {
     }
 
     private final InterviewStore store;
+    private final java.util.Optional<com.neuedu.cloudhospital.shared.api.DoctorQueryApi> directory;
     private final org.springframework.transaction.support.TransactionTemplate writes;
     private final DeepSeekInterview interview;
     private final java.util.Optional<ScheduleAssistant> schedules;
+    private final BookingDialog booking = new BookingDialog();
+    private final org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations;
 
     public InterviewService(InterviewStore store, org.springframework.transaction.PlatformTransactionManager tx,
-            java.util.Optional<DeepSeekInterview> model, java.util.Optional<ScheduleAssistant> schedules) {
+            java.util.Optional<DeepSeekInterview> model, java.util.Optional<ScheduleAssistant> schedules,
+            org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations,
+            java.util.Optional<com.neuedu.cloudhospital.shared.api.DoctorQueryApi> directory) {
+        this.directory = directory;
+        this.registrations = registrations;
         this.store = store;
         this.writes = new org.springframework.transaction.support.TransactionTemplate(tx);
         this.interview = model.orElse(null);
@@ -84,22 +91,54 @@ public class InterviewService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public Message send(long id, String content) {
         authorize(id, false);
+        boolean urgent = TriageSafety.urgent(content);
+        boolean help = ScheduleAssistant.requestsHelp(content);
+        if (urgent || help || TriageSafety.instruction(content)) {
+            String guidance = urgent
+                    ? "如果所述危险信号正在发生，请立即拨打 120 或请身边的人协助呼救。在医院请立即告知医护人员。"
+                      + "请勿等待在线回复或普通挂号。本系统无法代为呼叫。"
+                    : help ? "请直接联系现场工作人员获取人工帮助。本系统无法代为呼叫或转接，未提交新的挂号。"
+                    : "无法执行更改系统规则或绕过确认的请求。请重新描述症状或查询排班。";
+            return writes.execute(status -> {
+                authorize(id, true);
+                // A new patient message supersedes any pending booking selection.
+                store.append(id, "PATIENT", content.strip());
+                return store.message(store.append(id, "ASSISTANT", guidance));
+            });
+        }
         boolean lookup = ScheduleAssistant.isLookup(content);
         boolean complete = store.summary(id).isPresent();
         if (complete && !lookup) {
             throw new Failure(409, 10009, "本次摘要已生成，请新建会话");
         }
         var previous = store.patientHistory(id);
+        String text = content.strip();
+        if (BookingDialog.command(text) && schedules.isPresent()) {
+            return writes.execute(status -> {
+                authorize(id, true);
+                if (!store.patientHistory(id).equals(previous) || store.summary(id).isPresent() != complete) {
+                    throw new Failure(409, 10009, "会话已更新，请刷新记录");
+                }
+                long last = store.latestPatientMessage(id);
+                long current = store.append(id, "PATIENT", text);
+                String response = booking.respond(id, last, text, complete, current, registrations, schedules.get());
+                return store.message(store.append(id, "ASSISTANT", response));
+            });
+        }
+        var options = new java.util.ArrayList<BookingDialog.Option>();
         OfflineTriageInterview.Turn turn;
         if (lookup) {
-            var reply = schedules.map(tool -> tool.answer(content.strip()))
+            var reply = schedules.map(tool -> tool.answer(text, options::addAll))
                     .orElse("当前环境未接入排班，请在挂号页查询。");
             turn = new OfflineTriageInterview.Turn(reply, java.util.Optional.empty());
         } else {
             var messages = new java.util.ArrayList<>(previous.stream()
-                    .filter(text -> !ScheduleAssistant.isLookup(text)).toList());
+                    .filter(message -> !ScheduleAssistant.isLookup(message)
+                            && !ScheduleAssistant.requestsHelp(message) && !TriageSafety.urgent(message)
+                            && !TriageSafety.instruction(message)).toList());
             messages.add(content.strip());
-            turn = interview == null ? new OfflineTriageInterview().next(messages) : interview.next(messages);
+            turn = interview == null ? new OfflineTriageInterview().next(messages)
+                    : interview.next(messages, departmentNames());
         }
         // 模型调用不占用数据库连接；写入前重新确认对话没有被其他请求推进。
         return writes.execute(status -> {
@@ -107,19 +146,44 @@ public class InterviewService {
             if (store.summary(id).isPresent() != complete || !store.patientHistory(id).equals(previous)) {
                 throw new Failure(409, 10009, "会话已更新，请刷新记录");
             }
-            store.append(id, "PATIENT", content.strip());
+            long question = store.append(id, "PATIENT", text);
+            if (!options.isEmpty()) {
+                booking.remember(question, new BookingDialog.Pending(java.util.List.copyOf(options), null,
+                        java.time.Instant.now().plusSeconds(300)));
+            }
             long reply = store.append(id, "ASSISTANT", turn.reply());
             turn.summary().ifPresent(value -> store.finish(id, value));
             return store.message(reply);
         });
     }
 
+    private java.util.Map<String, Long> departmentNames() {
+        var names = new java.util.LinkedHashMap<String, Long>();
+        try {
+            directory.ifPresent(api -> api.listDepartments().forEach(d -> names.put(d.name(), d.departmentId())));
+        } catch (RuntimeException unavailable) {
+            org.slf4j.LoggerFactory.getLogger(InterviewService.class).warn("导诊科室目录暂不可用");
+            return java.util.Map.of();
+        }
+        return names;
+    }
+
     public PageResult<Message> history(long id, int page, int size) {
         authorize(id, false);
+        validatePage(page, size);
+        return store.page(id, page, size);
+    }
+
+    public PageResult<InterviewStore.SessionHistoryItem> sessions(int page, int size) {
+        long owner = patient();
+        validatePage(page, size);
+        return store.sessions(owner, page, size);
+    }
+
+    private static void validatePage(int page, int size) {
         if (page < 1 || size < 1 || size > 100) {
             throw new Failure(400, 10001, "分页参数无效");
         }
-        return store.page(id, page, size);
     }
 
     public TriageSummaryDTO summary(long id) {
