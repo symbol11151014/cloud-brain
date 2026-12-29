@@ -11,6 +11,7 @@ import java.sql.PreparedStatement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.context.annotation.Profile;
@@ -236,27 +237,40 @@ public class RegistrationStore {
     }
 
     public PageResult<EncounterQueueItemDTO> pageForPatient(
-            long patientId, EncounterStatus status, int pageNum, int pageSize) {
-        return page("e.patient_id = ?", patientId, status, false, pageNum, pageSize);
+            long patientId, EncounterStatus status, LocalDate visitDate, int pageNum, int pageSize) {
+        return page("e.patient_id = ?", patientId, status, visitDate, false, pageNum, pageSize);
     }
 
     public PageResult<EncounterQueueItemDTO> pageForDoctor(
-            long doctorId, EncounterStatus status, int pageNum, int pageSize) {
-        return page("e.doctor_id = ?", doctorId, status, true, pageNum, pageSize);
+            long doctorId, EncounterStatus status, LocalDate visitDate, int pageNum, int pageSize) {
+        return page("e.doctor_id = ?", doctorId, status, visitDate, true, pageNum, pageSize);
     }
 
     private PageResult<EncounterQueueItemDTO> page(
-            String ownerPredicate, long ownerId, EncounterStatus status, boolean doctorQueue,
-            int pageNum, int pageSize) {
-        String where = " WHERE " + ownerPredicate + (status == null ? "" : " AND e.status = ?");
-        Object[] params = status == null ? new Object[] {ownerId} : new Object[] {ownerId, status.name()};
-        Integer total = db.queryForObject(
-                "SELECT COUNT(*) FROM base_encounter e" + where, Integer.class, params);
+            String ownerPredicate, long ownerId, EncounterStatus status, LocalDate visitDate,
+            boolean doctorQueue, int pageNum, int pageSize) {
+        StringBuilder where = new StringBuilder(" WHERE ").append(ownerPredicate);
+        List<Object> params = new ArrayList<>();
+        params.add(ownerId);
+        if (status != null) {
+            where.append(" AND e.status = ?");
+            params.add(status.name());
+        }
+        if (visitDate != null) {
+            where.append(" AND s.visit_date = ?");
+            params.add(visitDate);
+        }
+        Integer total = db.queryForObject("""
+                SELECT COUNT(*)
+                FROM base_encounter e
+                JOIN triage_registration r ON r.id = e.registration_id
+                JOIN base_schedule s ON s.id = r.schedule_id
+                """ + where, Integer.class, params.toArray());
         String order = doctorQueue && status == EncounterStatus.WAITING
                 ? " ORDER BY s.visit_date ASC, FIELD(s.time_slot, 'MORNING', 'AFTERNOON', 'EVENING'), r.queue_number ASC"
                 : " ORDER BY e.created_at DESC, e.id DESC";
         var records = db.query(ENCOUNTER_SELECT + where + order + " LIMIT ? OFFSET ?",
-                ENCOUNTER, append(params, pageSize, (pageNum - 1L) * pageSize));
+                ENCOUNTER, append(params.toArray(), pageSize, (pageNum - 1L) * pageSize));
         return new PageResult<>(records.stream().map(EncounterRow::toQueueItem).toList(),
                 total == null ? 0 : total, pageNum, pageSize);
     }
@@ -276,11 +290,10 @@ public class RegistrationStore {
         return key.getKey().longValue();
     }
 
-    private static Object[] append(Object[] params, Object first, Object second) {
-        Object[] result = new Object[params.length + 2];
+    private static Object[] append(Object[] params, Object... extra) {
+        Object[] result = new Object[params.length + extra.length];
         System.arraycopy(params, 0, result, 0, params.length);
-        result[params.length] = first;
-        result[params.length + 1] = second;
+        System.arraycopy(extra, 0, result, params.length, extra.length);
         return result;
     }
 

@@ -1,16 +1,11 @@
 <template>
   <div class="triage-page">
-    <header class="page-header">
-      <div>
-        <div class="eyebrow">在线分诊 · 智能辅助</div>
-        <h2>AI 智能导诊</h2>
-        <p class="sub">描述您的不适，我会协助整理症状并提供就诊科室参考</p>
-      </div>
-      <div class="header-actions">
+    <PageHeader title="AI 智能导诊" :user-name="`患者 ${auth.user?.patientId ?? '—'}`">
+      <template #actions>
         <el-button :disabled="sending" @click="newSession">新建会话</el-button>
         <el-button type="danger" plain :disabled="sending" @click="logout">退出登录</el-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <el-alert
       v-if="errorMsg"
@@ -213,6 +208,7 @@ import { parseAssistantReply } from '../utils/replyParser'
 import AssistantActions from '../components/AssistantActions.vue'
 // 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
 import { useAuthStore } from '../../base/stores/auth'
+import PageHeader from '../../base/components/PageHeader.vue'
 import type { ChatBubble, TriageSummaryDTO } from '../types/triage'
 
 const QUICK_QUESTIONS = [
@@ -288,10 +284,7 @@ const adviceText = computed(() => {
   if (!hasSymptoms) {
     return '目前信息尚不完整，建议补充症状部位、持续时间及伴随表现后再查看科室建议。'
   }
-  if (summary.value?.recommendedDepartmentId) {
-    return '已根据症状给出推荐科室，可在挂号页查看并完成挂号；科室建议仅作分流参考，最终诊疗安排以线下医生评估为准。'
-  }
-  return '症状信息已足够初步分诊；可前往挂号页查看系统推荐科室并完成挂号。'
+  return '暂未关联推荐科室，可查看最新推荐或手动选择科室。'
 })
 
 function symptomColor(symptom: string): 'success' | 'info' | 'warning' {
@@ -446,13 +439,12 @@ async function sendText(text: string) {
     waitingReply.value = false
     const status = httpStatus(error)
     if (status === 409) {
-      // 409 两种场景：摘要已生成（问诊结束）与并发更新（刷新重试）；绝不回退展示 axios 英文报错。
       const detail = apiMessage(error)
       pushBubble({
         sender: 'ASSISTANT',
         content: detail.includes('已更新')
           ? '会话已在其他页面更新，请刷新页面后继续。'
-          : '本次问诊已经完成，信息已整理进导诊报告。如需新的问诊，请点击右上角「新建会话」。',
+          : detail || '操作冲突，请刷新记录后核对。',
       })
       errorMsg.value = ''
     } else {
@@ -565,4 +557,5 @@ function onHelp() {
 }
 </script>
 
+<style scoped src="../../base/views/workspace.css"></style>
 <style scoped src="../styles/triage-chat.css"></style>

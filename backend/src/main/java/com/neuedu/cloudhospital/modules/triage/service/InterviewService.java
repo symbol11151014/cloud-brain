@@ -29,6 +29,7 @@ public class InterviewService {
     }
 
     private final InterviewStore store;
+    private final java.util.Optional<com.neuedu.cloudhospital.shared.api.DoctorQueryApi> directory;
     private final org.springframework.transaction.support.TransactionTemplate writes;
     private final DeepSeekInterview interview;
     private final java.util.Optional<ScheduleAssistant> schedules;
@@ -37,7 +38,9 @@ public class InterviewService {
 
     public InterviewService(InterviewStore store, org.springframework.transaction.PlatformTransactionManager tx,
             java.util.Optional<DeepSeekInterview> model, java.util.Optional<ScheduleAssistant> schedules,
-            org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations) {
+            org.springframework.beans.factory.ObjectProvider<RegistrationService> registrations,
+            java.util.Optional<com.neuedu.cloudhospital.shared.api.DoctorQueryApi> directory) {
+        this.directory = directory;
         this.registrations = registrations;
         this.store = store;
         this.writes = new org.springframework.transaction.support.TransactionTemplate(tx);
@@ -134,7 +137,8 @@ public class InterviewService {
                             && !ScheduleAssistant.requestsHelp(message) && !TriageSafety.urgent(message)
                             && !TriageSafety.instruction(message)).toList());
             messages.add(content.strip());
-            turn = interview == null ? new OfflineTriageInterview().next(messages) : interview.next(messages);
+            turn = interview == null ? new OfflineTriageInterview().next(messages)
+                    : interview.next(messages, departmentNames());
         }
         // 模型调用不占用数据库连接；写入前重新确认对话没有被其他请求推进。
         return writes.execute(status -> {
@@ -151,6 +155,17 @@ public class InterviewService {
             turn.summary().ifPresent(value -> store.finish(id, value));
             return store.message(reply);
         });
+    }
+
+    private java.util.Map<String, Long> departmentNames() {
+        var names = new java.util.LinkedHashMap<String, Long>();
+        try {
+            directory.ifPresent(api -> api.listDepartments().forEach(d -> names.put(d.name(), d.departmentId())));
+        } catch (RuntimeException unavailable) {
+            org.slf4j.LoggerFactory.getLogger(InterviewService.class).warn("导诊科室目录暂不可用");
+            return java.util.Map.of();
+        }
+        return names;
     }
 
     public PageResult<Message> history(long id, int page, int size) {

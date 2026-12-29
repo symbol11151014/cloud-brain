@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { queries, type S } from '../api/queries'
 import { SESSION_STATUS_LABEL, fmtDateTime } from './format'
+import PageHeader from '../components/PageHeader.vue'
 
 const router = useRouter()
 
@@ -81,13 +82,11 @@ onMounted(async () => {
 
 <template>
   <main class="base">
-    <header>
-      <div class="line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>历史导诊</h1>
-      </div>
-      <button @click="router.push('/patient/home')">返回首页</button>
-    </header>
+    <PageHeader title="历史导诊">
+      <template #actions>
+        <button @click="router.push('/patient/home')">返回首页</button>
+      </template>
+    </PageHeader>
 
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
 

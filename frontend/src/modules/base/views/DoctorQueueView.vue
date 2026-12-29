@@ -8,7 +8,8 @@ import { isAxiosError } from 'axios'
 import { useAuthStore } from '../stores/auth'
 import { queries, type S } from '../api/queries'
 import { loadTriageSummary } from '../../../api/triageSummary'
-import { STATUS_LABEL, ageOf, genderLabel, slotText } from './format'
+import PageHeader from '../components/PageHeader.vue'
+import { ageOf, canStart, displayStatus, genderLabel, shanghaiToday, slotText } from './format'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -21,6 +22,8 @@ const STATUSES = [
 ]
 
 const status = ref('WAITING')
+// 默认只看上海时区当天，可切换指定日期（visitDate 为契约新增的可选参数）。
+const visitDate = ref(shanghaiToday())
 const rows = ref<S['EncounterQueueItemDTO'][]>([])
 const patients = ref<Record<string, S['PatientDTO']>>({})
 const departments = ref<Record<string, string>>({})
@@ -53,7 +56,10 @@ async function load() {
   busy.value = true
   error.value = notice.value = ''
   try {
-    const items = await queries.encounters(status.value || undefined)
+    // 接诊中不限日期：含此前未完成的记录，今天可继续处理（组长 2026-12-28 方案第 2 条）。
+    const items = await queries.encounters(
+      status.value || undefined,
+      status.value === 'IN_PROGRESS' ? undefined : (visitDate.value || undefined))
     if (seq !== loadSeq) return
     rows.value = items
     selected.value = undefined
@@ -113,6 +119,8 @@ async function select(row: S['EncounterQueueItemDTO']) {
 
 async function start(row: S['EncounterQueueItemDTO']) {
   if (starting.value) return
+  // 仅当天候诊可接诊；过去/未来的 WAITING 只作记录展示（双保险，按钮已禁用）。
+  if (!canStart(row.visitDate, row.status)) return
   if (!window.confirm(`确认为「${row.patientName}」开始接诊？接诊后将进入问诊工作台。`)) return
   starting.value = true
   error.value = notice.value = ''
@@ -135,7 +143,7 @@ async function start(row: S['EncounterQueueItemDTO']) {
         await router.push('/prescription/' + row.encounterId)
         return
       }
-      error.value = `就诊状态已变为「${STATUS_LABEL[detail.status] ?? detail.status}」，已刷新候诊列表。`
+      error.value = `就诊状态已变为「${detail.status === 'COMPLETED' ? '已完成' : '候诊中'}」，已刷新候诊列表。`
     } catch {
       error.value = '就诊状态冲突，已刷新候诊列表，请重试。'
     }
@@ -161,14 +169,11 @@ onMounted(async () => {
 
 <template>
   <main class="base">
-    <header>
-      <div class="line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>医生候诊工作台</h1>
-        <small v-if="doctorName">{{ doctorName }}</small>
-      </div>
-      <button @click="leave">退出登录</button>
-    </header>
+    <PageHeader title="医生候诊工作台" :user-name="doctorName">
+      <template #actions>
+        <button @click="leave">退出登录</button>
+      </template>
+    </PageHeader>
 
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
     <div v-else-if="notice" class="banner" role="status">{{ notice }}</div>
@@ -183,12 +188,19 @@ onMounted(async () => {
           </button>
           <button class="row" :disabled="busy" @click="load">刷 新</button>
         </div>
+        <div class="line filter">
+          <label class="date">就诊日期
+            <input v-model="visitDate" type="date" :disabled="status === 'IN_PROGRESS'" @change="load">
+          </label>
+          <button class="row" :disabled="status === 'IN_PROGRESS'" @click="visitDate = shanghaiToday(); load()">今 天</button>
+          <small v-if="status === 'IN_PROGRESS'" class="hint">接诊中不限日期，含此前未完成的记录</small>
+        </div>
         <p v-if="busy" role="status">正在读取就诊列表…</p>
-        <p v-else-if="queueEmpty" class="blank">当前筛选下暂无就诊记录。</p>
+        <p v-else-if="queueEmpty" class="blank">当前日期与筛选下暂无就诊记录。</p>
         <button v-else v-for="row in rows" :key="row.encounterId" class="row"
           :class="{ selected: selected?.encounterId === row.encounterId }" @click="select(row)">
           #{{ row.encounterId }} · {{ row.departmentName }} · {{ row.patientName }} · {{ slotOf(row) }} ·
-          {{ STATUS_LABEL[row.status] }}
+          {{ displayStatus(row.visitDate, row.status) }}
         </button>
       </section>
 
@@ -202,10 +214,16 @@ onMounted(async () => {
           <dt>科室</dt><dd>{{ selected.departmentName }}</dd>
           <dt>出诊</dt><dd>{{ slotOf(selected) }} · 第 {{ selected.queueNumber }} 号</dd>
           <dt>就诊编号</dt><dd>{{ selected.encounterId }}</dd>
-          <dt>状态</dt><dd>{{ STATUS_LABEL[selected.status] }}</dd>
+          <dt>状态</dt><dd>{{ displayStatus(selected.visitDate, selected.status) }}</dd>
         </dl>
-        <small v-if="selected.status === 'WAITING'" class="note">
+        <small v-if="selected.status === 'WAITING' && canStart(selected.visitDate, selected.status)" class="note">
           候诊中不开放患者完整档案（后端 fail-closed），开始接诊后即可查看。
+        </small>
+        <small v-else-if="selected.status === 'WAITING' && selected.visitDate < shanghaiToday()" class="note">
+          该预约已过就诊日期且未就诊，不能开始接诊；如有需要请患者重新挂号。
+        </small>
+        <small v-else-if="selected.status === 'WAITING'" class="note">
+          未来日期的预约暂不开放接诊，就诊当天可开始。
         </small>
         <small v-else-if="selected.status === 'COMPLETED'" class="note">
           仅接诊中可查看患者档案；已完成就诊请到病历模块查看。
@@ -227,12 +245,12 @@ onMounted(async () => {
         <p v-else-if="summaryError" class="banner error" role="alert">{{ summaryError }}</p>
 
         <div class="actions">
-          <button v-if="selected.status === 'WAITING'" class="primary" :disabled="starting"
+          <button v-if="canStart(selected.visitDate, selected.status)" class="primary" :disabled="starting"
             @click="start(selected)">
             {{ starting ? '开始接诊中…' : '开始接诊' }}
           </button>
           <button v-else-if="selected.status === 'IN_PROGRESS'" @click="router.push('/prescription/' + selected.encounterId)">
-            进入问诊工作台
+            继续接诊
           </button>
         </div>
       </section>
@@ -248,5 +266,8 @@ onMounted(async () => {
 .line.filter { margin-top:0; flex-wrap:wrap }
 dl dt { min-width:64px }
 .note { display:block; margin-top:10px }
+.date { display:flex; align-items:center; gap:6px; font-size:13px; color:#58717e; white-space:nowrap }
+.date input { width:auto }
+.hint { font-size:12px; color:#58717e; white-space:nowrap }
 </style>
 <style scoped src="./workspace.css"></style>

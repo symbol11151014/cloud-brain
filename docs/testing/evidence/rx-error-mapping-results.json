@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-27",
+  "cases": [
+    {
+      "label": "RX-WRITE-COMPLETED-ENCOUNTER",
+      "http": 502,
+      "code": 60002,
+      "message": "联合服务尚未接入",
+      "traceId": "504b3e0b-cd92-42a9-acbd-87742c1f1a78",
+      "path": null
+    },
+    {
+      "label": "RX-WRITE-NOT-OWN-DOCTOR",
+      "http": 500,
+      "code": null,
+      "message": null,
+      "traceId": null,
+      "path": "/api/v1/prescriptions/diagnoses"
+    }
+  ]
+}

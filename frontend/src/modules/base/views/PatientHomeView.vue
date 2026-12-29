@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { useAuthStore } from '../stores/auth'
 import { queries, type S } from '../api/queries'
+import PageHeader from '../components/PageHeader.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -49,13 +50,11 @@ function leave() {
 
 <template>
   <main class="base">
-    <header>
-      <div class="line">
-        <div class="brand"><span aria-hidden="true">医</span></div>
-        <h1>患者首页</h1>
-      </div>
-      <button @click="leave">退出登录</button>
-    </header>
+    <PageHeader title="患者首页" :user-name="profile?.name">
+      <template #actions>
+        <button @click="leave">退出登录</button>
+      </template>
+    </PageHeader>
 
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
     <div v-else-if="busy" class="banner" role="status">正在读取基础信息…</div>

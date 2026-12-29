@@ -149,7 +149,7 @@ export interface paths {
         };
         /**
          * 就诊列表
-         * @description 医生或患者｜患者仅本人，医生仅本人接诊队列
+         * @description 医生或患者｜仅查询本人记录。医生候诊默认传当天日期；接诊中入口仅传 status=IN_PROGRESS，不传日期，保留跨天记录。患者历史默认不传日期。
          */
         get: operations["listEncounters"];
         put?: never;
@@ -191,7 +191,7 @@ export interface paths {
         put?: never;
         /**
          * 医生接诊
-         * @description 医生｜WAITING转IN_PROGRESS，挂号同步为CHECKED_IN
+         * @description 医生｜仅上海时区出诊当天允许首次将 WAITING 转为 IN_PROGRESS，挂号同步为 CHECKED_IN。非当天首次接诊返回 409/10009，不影响原成功请求的幂等重放。跨天继续接诊使用原 encounterId，无需再次调用 start。
          */
         post: operations["startEncounter"];
         delete?: never;
@@ -339,7 +339,7 @@ export interface paths {
         put?: never;
         /**
          * 智能挂号
-         * @description 患者｜直接挂号省略 sessionId；导诊后挂号传入本人会话编号，校验失败不得转为直接挂号。患者确认后调用 createRegistration，原子扣号并生成 WAITING 就诊
+         * @description 患者｜直接挂号省略 sessionId；导诊后挂号传入本人会话编号，校验失败不得转为直接挂号。患者确认后调用 createRegistration，原子扣号并生成 WAITING 就诊。相同 Idempotency-Key 和相同请求参数重试时返回同一 registrationId、encounterId 及挂号记录当前最新状态（如 CHECKED_IN），不额外保存或返回首次 BOOKED 快照；不重复扣号或创建记录。相同键用于不同请求内容返回 409/10009
          */
         post: operations["registerPatient"];
         delete?: never;
@@ -2412,6 +2412,8 @@ export interface operations {
             query?: {
                 /** @description 状态 */
                 status?: components["schemas"]["EncounterStatus"];
+                /** @description 出诊日期（Asia/Shanghai，yyyy-MM-dd），省略时不限日期。与状态同时过滤后分页并计算总数。 */
+                visitDate?: string;
                 /** @description 页码 */
                 pageNum?: number;
                 /** @description 分页大小 */
@@ -2557,7 +2559,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description 一次业务操作唯一键，重试复用 */
+                /** @description 一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符 */
                 "Idempotency-Key": string;
             };
             path: {
@@ -2618,7 +2620,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description 一次业务操作唯一键，重试复用 */
+                /** @description 一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符 */
                 "Idempotency-Key": string;
             };
             path: {
@@ -3157,7 +3159,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description 一次业务操作唯一键，重试复用 */
+                /** @description 一次业务操作唯一键，重试复用；区分大小写，不做自动归一化，仅允许 ASCII 字母、数字、下划线和连字符 */
                 "Idempotency-Key": string;
             };
             path?: never;

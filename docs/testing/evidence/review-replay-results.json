@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-27",
+  "cases": [
+    {
+      "label": "ORIGINAL_KEY_AFTER_START",
+      "key": "mysql-direct-401-001",
+      "http": 200,
+      "code": 0,
+      "registrationId": "1",
+      "encounterId": "1",
+      "registrationStatus": "CHECKED_IN",
+      "message": "操作成功",
+      "traceId": "239349d8-af73-4ed5-b974-e74f53f066f7"
+    },
+    {
+      "label": "UPPERCASE_VARIANT_AFTER_START",
+      "key": "MYSQL-DIRECT-401-001",
+      "http": 200,
+      "code": 0,
+      "registrationId": "1",
+      "encounterId": "1",
+      "registrationStatus": "CHECKED_IN",
+      "message": "操作成功",
+      "traceId": "cfd72bd7-22fd-42ac-bfbd-729279139be2"
+    }
+  ]
+}
