@@ -55,7 +55,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { parseAssistantReply } from '../utils/replyParser'
+import { USE_MOCK_BOOKING } from '../api/triage'
 
 const router = useRouter()
 
@@ -69,9 +71,16 @@ const emit = defineEmits<{ send: [text: string] }>()
 
 const parsed = computed(() => parseAssistantReply(props.content))
 
-// 挂号成功卡片：凭返回的 encounterId 跳转就诊详情（患者端「我的就诊」详情页）
+// 挂号成功卡片：凭返回的 encounterId 跳转就诊详情（患者端「我的就诊」详情页）；
+// 演示模式的挂号不写入真实就诊系统（前端模拟编号），真实详情页必然查不到，
+// 此时提示以回执为准，真实模式不受影响照常跳转
 function goVisitDetail() {
-  if (parsed.value.encounterId) void router.push(`/patient/visits/${parsed.value.encounterId}`)
+  if (!parsed.value.encounterId) return
+  if (USE_MOCK_BOOKING) {
+    ElMessage.info('演示模式：挂号记录未写入真实就诊系统，详情以挂号成功回执为准。')
+    return
+  }
+  void router.push(`/patient/visits/${parsed.value.encounterId}`)
 }
 </script>
 

@@ -201,8 +201,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { createSession, getSummary, listMessages, sendMessage, USE_MOCK_BOOKING } from '../api/triage'
 import { buildVerifiedReceipt } from '../utils/registrationReceipt'
 import { apiMessage, isNetworkError } from '../utils/apiError'
 import { parseAssistantReply } from '../utils/replyParser'
@@ -448,21 +448,25 @@ onMounted(async () => {
   const bookedReg = String(route.query.registrationId ?? '')
   const bookedEnc = String(route.query.encounterId ?? '')
   if (route.query.booked === '1' && /^[1-9][0-9]*$/.test(bookedReg) && /^[1-9][0-9]*$/.test(bookedEnc)) {
-    // 会话绑定：回执只归属挂号发起时的导诊会话，防止串到其他会话
+    // 会话绑定（组长审查意见：避免同一患者不同导诊会话之间错误关联挂号回执）：
+    // 正常回跳必带挂号发起时的 sessionId（聊天页跳挂号页时固定携带），
+    // 仅当其与当前恢复的会话一致才在界面插入卡片；指向其他会话时只落该会话的
+    // 本地缓存、不插入当前会话；缺失或非法（如手工构造的回跳 URL）时不插入也
+    // 不落缓存，防止把真实挂号回执错误关联到无关会话
     const originSession = String(route.query.sessionId ?? '').trim()
-    const targetSession = /^[a-zA-Z0-9_-]{1,64}$/.test(originSession) ? originSession : sessionId.value
+    const originValid = /^[a-zA-Z0-9_-]{1,64}$/.test(originSession)
     const verifiedReceipt = await buildVerifiedReceipt(bookedReg, currentPatientId(), bookedEnc)
-    if (verifiedReceipt) {
+    if (verifiedReceipt && originValid) {
       try {
         localStorage.setItem(
-          receiptCacheKey(targetSession),
+          receiptCacheKey(originSession),
           JSON.stringify({ registrationId: bookedReg, detail: verifiedReceipt.detail }),
         )
       } catch { /* 忽略 */ }
-      if (targetSession === sessionId.value && !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === verifiedReceipt.text)) {
+      if (originSession === sessionId.value && !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === verifiedReceipt.text)) {
         pushBubble({ sender: 'ASSISTANT', content: verifiedReceipt.text })
       }
-    } else {
+    } else if (!verifiedReceipt) {
       errorMsg.value = '未能核实挂号记录，请前往「我的就诊」确认挂号状态。'
     }
     await nextTick()
@@ -589,6 +593,12 @@ function goBooking() {
   if (!sessionId.value || hasDanger.value) return
   // 本次会话已挂号成功：不再引导重复预约，改为跳转就诊详情
   if (bookedInSession.value && latestEncounterId.value) {
+    // 演示模式的挂号不写入真实就诊系统（前端模拟编号），真实详情页必然查不到；
+    // 此时以挂号成功回执为准并提示，真实模式不受影响照常跳转
+    if (USE_MOCK_BOOKING) {
+      ElMessage.info('演示模式：挂号记录未写入真实就诊系统，详情以挂号成功回执为准。')
+      return
+    }
     void router.push(`/patient/visits/${latestEncounterId.value}`)
     return
   }
