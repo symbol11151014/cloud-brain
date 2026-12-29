@@ -475,16 +475,23 @@ function finishBooking() {
 }
 
 function onDetailClosed() {
-  if (detailMode.value === 'receipt') reset()
-}
-
-function reset() {
-  step.value = 0
-  result.value = null
-  chosen.value = null
-  bookingError.value = ''
-  bookingKey = ''
-  void loadDepartments()
+  // 挂号回执关闭后回 AI 导诊聊天页，仅带挂号编号/就诊编号：
+  // 会话关联以服务端挂号记录的 sessionId 为准（组长验收要求），
+  // URL 不再传递 sessionId/展示文本，聊天页核验后自行绑定
+  if (detailMode.value !== 'receipt') return
+  const booked = result.value
+  if (!booked?.registrationId || !booked?.encounterId) {
+    backToChat()
+    return
+  }
+  void router.push({
+    path: '/triage/chat',
+    query: {
+      booked: '1',
+      registrationId: String(booked.registrationId),
+      encounterId: String(booked.encounterId),
+    },
+  })
 }
 
 function backToChat() {

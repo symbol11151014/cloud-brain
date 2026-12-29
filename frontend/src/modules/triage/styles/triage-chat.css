@@ -95,8 +95,9 @@
 .symptom-tags { display: flex; flex-wrap: wrap; gap: 12px; }
 .advice-note { margin: 16px 0; padding: 14px 16px; border-radius: 12px; background: var(--med-soft); }
 .advice-note b { color: var(--med-primary-dark); }
-.advice-note p { margin: 6px 0; line-height: 1.6; }
-.advice-note small { color: var(--med-muted); line-height: 1.5; }
+.advice-note p { margin: .4rem 0 .6rem; line-height: 1.6; }
+.advice-note ul { margin: 0; padding-left: 1.2rem; display: grid; gap: .3rem; }
+.advice-note li { line-height: 1.6; color: var(--med-muted); font-size: 13px; }
 .muted { color: var(--med-muted); }
 .disclaimer { text-align: center; margin: 0; }
 .help-link { margin-left: 4px; color: var(--med-primary); font-weight: 600; }

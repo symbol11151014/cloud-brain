@@ -81,7 +81,7 @@ function delay<T>(data: T, ms = 500): Promise<T> {
 // 本地模拟数据拆分至独立文件：知识库/问诊模拟/排班模拟（仅 USE_MOCK 分支使用）
 import { mockDepartments, mockReply, mockSummary } from './triageMockChat'
 import { CATEGORIES } from './mockKnowledge'
-import { buildMockDoctors, MOCK_REGISTRATION, mockLastBuilt, mockQuotaLedger, scheduleSessionLabel as mockScheduleLabel } from './triageMockBooking'
+import { buildMockDoctors, MOCK_REGISTRATION, mockLastBuilt, mockQuotaLedger, readMockBooking, recordMockBooking, scheduleSessionLabel as mockScheduleLabel } from './triageMockBooking'
 
 /** 场次展示标签：仅 mock 模式查本地标签表；真实模式返回空串，调用方回退到后端 timeSlot 标签（上午/下午/晚间），避免 mock 标签与真实数据错位 */
 export const scheduleSessionLabel = (scheduleId: string): string => (USE_MOCK_BOOKING ? mockScheduleLabel(scheduleId) : '')
@@ -234,7 +234,16 @@ export async function registerPatient(
       const current = mockQuotaLedger.get(entry.key)
       if (current !== undefined && current > 0) mockQuotaLedger.set(entry.key, current - 1)
     }
-    return delay({ ...MOCK_REGISTRATION, scheduleId: booking.scheduleId }, 800)
+    // 演示挂号同样保持服务端关联语义：导诊后挂号记录发起会话并写入登记表
+    // （localStorage 持久化，刷新后详情接口仍能返回真实关联）；直接挂号
+    // （无 sessionId）则不关联任何会话
+    recordMockBooking({
+      registrationId: MOCK_REGISTRATION.registrationId,
+      patientId: MOCK_REGISTRATION.patientId,
+      scheduleId: booking.scheduleId,
+      sessionId: booking.sessionId || undefined,
+    })
+    return delay({ ...MOCK_REGISTRATION, scheduleId: booking.scheduleId, sessionId: booking.sessionId || undefined }, 800)
   }
   try {
     return unwrap((await http.post<ApiResponse<RegistrationDTO>>(
@@ -250,7 +259,25 @@ export async function registerPatient(
 
 /** 挂号详情 · 契约条目 registrationDetail：GET /triage/registrations/{id} */
 export async function getRegistrationDetail(registrationId: string): Promise<RegistrationDTO> {
-  if (USE_MOCK_BOOKING) return delay({ ...MOCK_REGISTRATION, registrationId })
+  if (USE_MOCK_BOOKING) {
+    // 演示模式仅认可 mock 挂号流程产生的编号：伪造编号直接报错，
+    // 防止通过 URL 参数伪造挂号成功状态（组长 PR #34 审查意见 2）；
+    // 挂号记录从持久化登记表读取（模拟服务端数据库），无记录视为挂号不存在，
+    // 会话关联以登记时记录的 sessionId 为准（与真实模式服务端关联语义一致）
+    if (registrationId !== MOCK_REGISTRATION.registrationId) {
+      throw new TriageApiError('挂号记录不存在', 10001, 404)
+    }
+    const record = readMockBooking(registrationId)
+    if (!record) {
+      throw new TriageApiError('挂号记录不存在', 10001, 404)
+    }
+    return delay({
+      ...MOCK_REGISTRATION,
+      registrationId,
+      scheduleId: record.scheduleId ?? MOCK_REGISTRATION.scheduleId,
+      sessionId: record.sessionId || undefined,
+    })
+  }
   return unwrap((await http.get<ApiResponse<RegistrationDTO>>(
     `/triage/registrations/${registrationId}`,
   )).data)
