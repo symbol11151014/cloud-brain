@@ -434,7 +434,12 @@ onMounted(async () => {
         // 核验必须通过才展示；detail 仅作展示兜底（演示模式页面刷新后 mock 排班数据
         // 会重建，真实模式以后端重建结果为准），成功状态仍完全以后端核验为准
         const receipt = await buildVerifiedReceipt(regId, currentPatientId(), undefined, String(parsed.detail ?? ''))
-        if (receipt && !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === receipt.text)) {
+        // 异步核验期间退出登录/切换账号则放弃插入，避免跨账号渲染
+        if (
+          receipt &&
+          currentPatientId() === requesterId &&
+          !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === receipt.text)
+        ) {
           pushBubble({ sender: 'ASSISTANT', content: receipt.text })
         }
       }
@@ -449,26 +454,31 @@ onMounted(async () => {
   const bookedEnc = String(route.query.encounterId ?? '')
   if (route.query.booked === '1' && /^[1-9][0-9]*$/.test(bookedReg) && /^[1-9][0-9]*$/.test(bookedEnc)) {
     // 会话绑定（组长审查意见：避免同一患者不同导诊会话之间错误关联挂号回执）：
-    // 正常回跳必带挂号发起时的 sessionId（聊天页跳挂号页时固定携带），
-    // 仅当其与当前恢复的会话一致才在界面插入卡片；指向其他会话时只落该会话的
-    // 本地缓存、不插入当前会话；缺失或非法（如手工构造的回跳 URL）时不插入也
-    // 不落缓存，防止把真实挂号回执错误关联到无关会话
+    // 正常回跳必带挂号发起时的 sessionId（聊天页跳挂号页时固定携带）。
+    // 先记录核验前的患者与会话快照；异步核验返回后复核两者未变化才继续，
+    // 且仅当 URL 会话与当前会话一致时才写缓存并插入卡片——一致性校验前置，
+    // 指向其他会话、缺失或非法 sessionId 的回跳一律不插入、不落缓存
     const originSession = String(route.query.sessionId ?? '').trim()
     const originValid = /^[a-zA-Z0-9_-]{1,64}$/.test(originSession)
+    const requesterId = currentPatientId()
+    const sessionAtRequest = sessionId.value
     const verifiedReceipt = await buildVerifiedReceipt(bookedReg, currentPatientId(), bookedEnc)
-    if (verifiedReceipt && originValid) {
+    const identityChanged = currentPatientId() !== requesterId || sessionId.value !== sessionAtRequest
+    if (!identityChanged && verifiedReceipt && originValid && originSession === sessionId.value) {
       try {
         localStorage.setItem(
-          receiptCacheKey(originSession),
+          receiptCacheKey(sessionId.value),
           JSON.stringify({ registrationId: bookedReg, detail: verifiedReceipt.detail }),
         )
       } catch { /* 忽略 */ }
-      if (originSession === sessionId.value && !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === verifiedReceipt.text)) {
+      if (!bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === verifiedReceipt.text)) {
         pushBubble({ sender: 'ASSISTANT', content: verifiedReceipt.text })
       }
-    } else if (!verifiedReceipt) {
+    } else if (!identityChanged && !verifiedReceipt) {
       errorMsg.value = '未能核实挂号记录，请前往「我的就诊」确认挂号状态。'
     }
+    // 其余情况（核验期间身份/会话变化、verifiedReceipt 存在但会话不一致）：
+    // 不插入、不落缓存，静默清参数
     await nextTick()
     void router.replace({ path: '/triage/chat' })
   }
