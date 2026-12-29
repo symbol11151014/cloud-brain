@@ -194,7 +194,8 @@ export async function listPublicDoctorSchedules(departmentId: string, visitDate:
     (schedulesByDoctor.get(doctor.doctorId) ?? []).map((schedule) => ({
       doctor,
       schedule,
-      reason: schedule.remainingQuota > 0 ? '当日有号' : '号源已满',
+      // 「可预约」不绑定日期：该标签出现在任意就诊日期的排班上，「当日」会造成歧义
+      reason: schedule.remainingQuota > 0 ? '可预约' : '号源已满',
     })),
   )
 }
