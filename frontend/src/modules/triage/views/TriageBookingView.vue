@@ -491,10 +491,12 @@ function onDetailClosed() {
   const label = chosenInfo
     ? `${chosenInfo.departmentName} ${chosenInfo.doctor.name} ${chosenInfo.schedule.visitDate} ${slotText}`.trim()
     : '本次挂号'
-  // 回执本地持久化（按会话）：聊天页刷新/返回后仍能恢复挂号成功卡片与「已挂号」按钮状态
+  // 回执本地持久化（按「患者+会话」隔离，与聊天页 receiptCacheKey 口径一致）：
+  // 聊天页刷新/返回后仍能恢复挂号成功卡片与「已挂号」按钮状态
+  const receiptPatientId = auth.user?.role === 'PATIENT' ? auth.user?.patientId || '' : ''
   const receiptContent = `挂号成功：${label}。挂号编号：${booked.registrationId}，就诊编号：${booked.encounterId}。`
   try {
-    localStorage.setItem(`triage-receipt-${String(route.query.sessionId ?? '')}`, receiptContent)
+    localStorage.setItem(`triage-receipt-${receiptPatientId}-${String(route.query.sessionId ?? '')}`, receiptContent)
   } catch { /* 隐私模式等场景 localStorage 不可用时忽略，回跳参数仍生效 */ }
   void router.push({
     path: '/triage/chat',

@@ -250,7 +250,14 @@ export async function registerPatient(
 
 /** 挂号详情 · 契约条目 registrationDetail：GET /triage/registrations/{id} */
 export async function getRegistrationDetail(registrationId: string): Promise<RegistrationDTO> {
-  if (USE_MOCK_BOOKING) return delay({ ...MOCK_REGISTRATION, registrationId })
+  if (USE_MOCK_BOOKING) {
+    // 演示模式仅认可 mock 挂号流程产生的编号：伪造编号直接报错，
+    // 防止通过 URL 参数伪造挂号成功状态（组长 PR #34 审查意见 2）
+    if (registrationId !== MOCK_REGISTRATION.registrationId) {
+      throw new TriageApiError('挂号记录不存在', 10001, 404)
+    }
+    return delay({ ...MOCK_REGISTRATION, registrationId })
+  }
   return unwrap((await http.get<ApiResponse<RegistrationDTO>>(
     `/triage/registrations/${registrationId}`,
   )).data)
