@@ -67,6 +67,8 @@ class RegistrationServiceTest {
         when(store.insertRegistration(null, PATIENT_ID, SCHEDULE_ID, "患者甲", "MR0001", 1))
                 .thenReturn(501L);
         when(store.insertEncounter(501L, PATIENT_ID, 201L, 301L)).thenReturn(601L);
+        when(store.registration(501L)).thenReturn(Optional.of(registration(
+                501L, PATIENT_ID, SCHEDULE_ID, 601L, null, RegistrationStatus.BOOKED)));
     }
 
     @AfterEach
@@ -78,8 +80,9 @@ class RegistrationServiceTest {
     void directRegistrationCreatesEncounterAndReservesOneSlot() {
         RegistrationDTO result = service.create("401", null, true, "direct-key");
 
-        assertThat(result).isEqualTo(new RegistrationDTO(501L, PATIENT_ID, SCHEDULE_ID, 601L,
-                RegistrationStatus.BOOKED));
+        assertThat(result).isEqualTo(registration(
+                501L, PATIENT_ID, SCHEDULE_ID, 601L, null, RegistrationStatus.BOOKED));
+        assertThat(result.sessionId()).isNull();
         verify(quota).reserve(SCHEDULE_ID);
         verify(store).insertRegistration(null, PATIENT_ID, SCHEDULE_ID, "患者甲", "MR0001", 1);
         verify(store).insertEncounter(501L, PATIENT_ID, 201L, 301L);
@@ -94,10 +97,13 @@ class RegistrationServiceTest {
         when(store.insertRegistration(701L, PATIENT_ID, SCHEDULE_ID, "患者甲", "MR0001", 1))
                 .thenReturn(502L);
         when(store.insertEncounter(502L, PATIENT_ID, 201L, 301L)).thenReturn(602L);
+        when(store.registration(502L)).thenReturn(Optional.of(registration(
+                502L, PATIENT_ID, SCHEDULE_ID, 602L, 701L, RegistrationStatus.BOOKED)));
 
         RegistrationDTO result = service.create("401", "701", true, "triage-key");
 
         assertThat(result.encounterId()).isEqualTo(602L);
+        assertThat(result.sessionId()).isEqualTo(701L);
         verify(interviews).verifyOwnership(701L, PATIENT_ID);
         verify(interviews).summary(701L);
         verify(store).insertRegistration(701L, PATIENT_ID, SCHEDULE_ID, "患者甲", "MR0001", 1);
@@ -105,9 +111,58 @@ class RegistrationServiceTest {
     }
 
     @Test
+    void samePatientWithDifferentSessionsGetsEachPersistedSessionId() {
+        when(store.schedule(402L)).thenReturn(Optional.of(new RegistrationStore.ScheduleSnapshot(
+                402L, 201L, 301L, LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(2))));
+        when(store.nextQueueNumber(402L)).thenReturn(1);
+        when(store.insertRegistration(701L, PATIENT_ID, SCHEDULE_ID, "患者甲", "MR0001", 1))
+                .thenReturn(501L);
+        when(store.insertRegistration(702L, PATIENT_ID, 402L, "患者甲", "MR0001", 1))
+                .thenReturn(502L);
+        when(store.insertEncounter(502L, PATIENT_ID, 201L, 301L)).thenReturn(602L);
+        when(store.registration(501L)).thenReturn(Optional.of(registration(
+                501L, PATIENT_ID, SCHEDULE_ID, 601L, 701L, RegistrationStatus.BOOKED)));
+        when(store.registration(502L)).thenReturn(Optional.of(registration(
+                502L, PATIENT_ID, 402L, 602L, 702L, RegistrationStatus.BOOKED)));
+
+        RegistrationDTO first = service.create("401", "701", true, "session-701");
+        RegistrationDTO second = service.create("402", "702", true, "session-702");
+
+        assertThat(first.sessionId()).isEqualTo(701L);
+        assertThat(second.sessionId()).isEqualTo(702L);
+        verify(interviews).verifyOwnership(701L, PATIENT_ID);
+        verify(interviews).verifyOwnership(702L, PATIENT_ID);
+    }
+
+    @Test
+    void createReturnsSessionIdReadFromRegistrationRowInsteadOfEchoingRequest() {
+        when(store.insertRegistration(701L, PATIENT_ID, SCHEDULE_ID, "患者甲", "MR0001", 1))
+                .thenReturn(502L);
+        when(store.insertEncounter(502L, PATIENT_ID, 201L, 301L)).thenReturn(602L);
+        when(store.registration(502L)).thenReturn(Optional.of(registration(
+                502L, PATIENT_ID, SCHEDULE_ID, 602L, 801L, RegistrationStatus.BOOKED)));
+
+        RegistrationDTO result = service.create("401", "701", true, "persisted-session-key");
+
+        assertThat(result.sessionId()).isEqualTo(801L);
+    }
+
+    @Test
+    void detailReturnsPersistedSessionId() {
+        RegistrationDTO persisted = registration(
+                501L, PATIENT_ID, SCHEDULE_ID, 601L, 701L, RegistrationStatus.CHECKED_IN);
+        when(store.registration(501L)).thenReturn(Optional.of(persisted));
+
+        RegistrationDTO detail = service.detail(501L);
+
+        assertThat(detail.sessionId()).isEqualTo(701L);
+        assertThat(detail.status()).isEqualTo(RegistrationStatus.CHECKED_IN);
+    }
+
+    @Test
     void completedIdempotentReplayReturnsSameRegistrationAndLatestStatusBeforeReadingSession() {
-        RegistrationDTO current = new RegistrationDTO(501L, PATIENT_ID, SCHEDULE_ID, 601L,
-                RegistrationStatus.CHECKED_IN);
+        RegistrationDTO current = registration(
+                501L, PATIENT_ID, SCHEDULE_ID, 601L, 701L, RegistrationStatus.CHECKED_IN);
         when(store.claim(eq(PATIENT_ID), eq("replay-key"), anyString())).thenAnswer(invocation ->
                 new RegistrationStore.IdempotencyClaim(invocation.getArgument(2), 501L));
         when(store.registration(501L)).thenReturn(Optional.of(current));
@@ -117,6 +172,7 @@ class RegistrationServiceTest {
         assertThat(replay.registrationId()).isEqualTo(501L);
         assertThat(replay.encounterId()).isEqualTo(601L);
         assertThat(replay.status()).isEqualTo(RegistrationStatus.CHECKED_IN);
+        assertThat(replay.sessionId()).isEqualTo(701L);
         verify(patients, never()).getPatient(anyLong());
         verify(interviews, never()).verifyOwnership(anyLong(), anyLong());
         verify(interviews, never()).summary(anyLong());
@@ -201,6 +257,13 @@ class RegistrationServiceTest {
         verify(store, never()).claim(anyLong(), anyString(), anyString());
         verify(quota, never()).reserve(anyLong());
         verify(store, never()).insertEncounter(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    private static RegistrationDTO registration(
+            long registrationId, long patientId, long scheduleId, long encounterId,
+            Long sessionId, RegistrationStatus status) {
+        return new RegistrationDTO(
+                registrationId, patientId, scheduleId, encounterId, sessionId, status);
     }
 
     private static PatientDTO patient(long patientId) {
