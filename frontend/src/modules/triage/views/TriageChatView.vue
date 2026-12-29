@@ -433,11 +433,13 @@ onMounted(async () => {
       if (/^[1-9][0-9]*$/.test(regId)) {
         // 核验必须通过才展示；detail 仅作展示兜底（演示模式页面刷新后 mock 排班数据
         // 会重建，真实模式以后端重建结果为准），成功状态仍完全以后端核验为准
+        const receiptSessionAtRequest = sessionId.value
         const receipt = await buildVerifiedReceipt(regId, currentPatientId(), undefined, String(parsed.detail ?? ''))
-        // 异步核验期间退出登录/切换账号则放弃插入，避免跨账号渲染
+        // 异步核验期间退出登录/切换账号/切换会话则放弃插入，避免跨账号或把旧回执插入新会话
         if (
           receipt &&
           currentPatientId() === requesterId &&
+          sessionId.value === receiptSessionAtRequest &&
           !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === receipt.text)
         ) {
           pushBubble({ sender: 'ASSISTANT', content: receipt.text })
