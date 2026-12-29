@@ -97,9 +97,10 @@ public class InterviewStore {
         params.add(session);
         params.add(summary.chiefComplaint());
         params.add(summary.duration());
+        params.add(summary.recommendedDepartmentId());
         params.addAll(summary.symptoms());
-        db.update("INSERT INTO triage_summary(session_id, chief_complaint, duration, symptoms) " +
-                "VALUES (?,?,?,JSON_ARRAY(" + slots + "))", params.toArray());
+        db.update("INSERT INTO triage_summary(session_id, chief_complaint, duration, recommended_department_id, symptoms) " +
+                "VALUES (?,?,?,?,JSON_ARRAY(" + slots + "))", params.toArray());
         db.update("UPDATE triage_session SET status='SUMMARIZED' WHERE id=?", session);
     }
 

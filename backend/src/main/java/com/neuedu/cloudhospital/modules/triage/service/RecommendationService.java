@@ -30,9 +30,11 @@ public class RecommendationService {
     public List<DepartmentMatch> departments(long id) {
         var summary = interviews.summary(id);
         var departments = directory.listDepartments();
+        var saved = departments.stream().filter(d -> d.departmentId().equals(summary.recommendedDepartmentId()))
+                .findFirst();
         Map<String, String> catalog = new LinkedHashMap<>();
         for (var dept : departments) catalog.put(dept.name(), dept.description());
-        var selection = ai.department(summary.symptoms(), catalog);
+        var selection = saved.map(DepartmentDTO::name).or(() -> ai.department(summary.symptoms(), catalog));
         return departments.stream().filter(d -> selection.filter(d.name()::equals).isPresent())
                 .map(d -> new DepartmentMatch(d, "根据您描述的" + String.join("、", summary.symptoms())
                         + "匹配到该科室。科室介绍：" + d.description())).toList();
