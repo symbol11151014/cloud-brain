@@ -135,3 +135,35 @@ export const MOCK_REGISTRATION: RegistrationDTO = {
 }
 
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 演示挂号登记表（localStorage 持久化）：模拟服务端挂号记录的会话关联。
+// mock 模块内存随页面刷新重建，登记表持久化后详情接口才能在刷新后
+// 仍返回挂号发起时记录的 sessionId（与真实模式服务端关联语义一致）。
+// ---------------------------------------------------------------------------
+
+const MOCK_REG_STORE_KEY = 'triage-mock-registration'
+
+interface MockRegistrationRecord {
+  registrationId: string
+  patientId: string
+  scheduleId?: string
+  sessionId?: string
+}
+
+export function recordMockBooking(record: MockRegistrationRecord): void {
+  try {
+    localStorage.setItem(MOCK_REG_STORE_KEY, JSON.stringify(record))
+  } catch { /* localStorage 不可用时跳过，演示流程仍可用 */ }
+}
+
+export function readMockBooking(registrationId: string): MockRegistrationRecord | null {
+  try {
+    const raw = localStorage.getItem(MOCK_REG_STORE_KEY)
+    if (!raw) return null
+    const record = JSON.parse(raw) as MockRegistrationRecord
+    return record.registrationId === registrationId ? record : null
+  } catch {
+    return null
+  }
+}

@@ -37,19 +37,31 @@ function mockReceiptDetail(scheduleId: string): string {
   return parts.filter(Boolean).join(' ')
 }
 
+export interface VerifiedReceiptOptions {
+  /** 期望的就诊编号一致（回跳防伪用） */
+  expectedEncounterId?: string
+  /**
+   * 期望关联的导诊会话编号。传入时以挂号记录的服务端 sessionId 为最终关联依据：
+   * 导诊后挂号必须返回真实 sessionId 且与期望一致；直接挂号无 sessionId，
+   * 不得关联任何导诊会话（组长验收要求）
+   */
+  expectedSessionId?: string
+  /** 展示明细兜底（仅展示用，不影响核验结论） */
+  fallbackDetail?: string
+}
+
 /**
  * 核验并组装挂号成功回执（数据可信性统一收口）：
- * - 必须通过后端挂号详情接口核实记录存在且归属指定患者（可选校验就诊编号一致），
- *   URL 参数与本地缓存文本一律不作为挂号成功的判定依据；
+ * - 必须通过后端挂号详情接口核实记录存在且归属指定患者；
+ * - 会话关联以服务端返回的 sessionId 为准（数据库真实关联，不信任前端传值）；
  * - 展示明细（科室/医生/日期/时段）优先取后端就诊数据；关联不到时使用调用方
  *   传入的 fallbackDetail（仅作展示兜底，不影响核验结论），仍无则退化为仅展示编号。
- * 返回 null 表示核验未通过，不应展示挂号成功卡片。
+ * 返回 null 表示核验未通过（记录不存在/归属不符/会话关联不符），不应展示挂号成功卡片。
  */
 export async function buildVerifiedReceipt(
   registrationId: string,
   patientId: string,
-  expectedEncounterId?: string,
-  fallbackDetail = '',
+  options: VerifiedReceiptOptions = {},
 ): Promise<VerifiedReceipt | null> {
   let record: components['schemas']['RegistrationDTO']
   try {
@@ -58,7 +70,10 @@ export async function buildVerifiedReceipt(
     return null
   }
   if (record.patientId !== patientId) return null
-  if (expectedEncounterId && record.encounterId !== expectedEncounterId) return null
+  if (options.expectedEncounterId && record.encounterId !== options.expectedEncounterId) return null
+  if (options.expectedSessionId !== undefined && (!record.sessionId || record.sessionId !== options.expectedSessionId)) {
+    return null
+  }
 
   let detail = ''
   if (USE_MOCK_BOOKING) {
@@ -81,7 +96,7 @@ export async function buildVerifiedReceipt(
       }
     } catch { /* 就诊列表不可用时使用兜底明细 */ }
   }
-  if (!detail) detail = fallbackDetail
+  if (!detail) detail = options.fallbackDetail ?? ''
 
   const prefix = detail ? `挂号成功：${detail}` : '挂号成功'
   return {

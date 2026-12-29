@@ -431,10 +431,13 @@ onMounted(async () => {
       const parsed = JSON.parse(savedReceipt) as { registrationId?: string; detail?: string }
       const regId = String(parsed.registrationId ?? '')
       if (/^[1-9][0-9]*$/.test(regId)) {
-        // 核验必须通过才展示；detail 仅作展示兜底（演示模式页面刷新后 mock 排班数据
-        // 会重建，真实模式以后端重建结果为准），成功状态仍完全以后端核验为准
+        // 核验必须通过才展示；会话关联以服务端返回的 sessionId 为准——
+        // 缓存里的挂号编号若与当前会话没有服务端真实关联，一律不展示
         const receiptSessionAtRequest = sessionId.value
-        const receipt = await buildVerifiedReceipt(regId, currentPatientId(), undefined, String(parsed.detail ?? ''))
+        const receipt = await buildVerifiedReceipt(regId, currentPatientId(), {
+          expectedSessionId: receiptSessionAtRequest,
+          fallbackDetail: String(parsed.detail ?? ''),
+        })
         // 异步核验期间退出登录/切换账号/切换会话则放弃插入，避免跨账号或把旧回执插入新会话
         if (
           receipt &&
@@ -455,18 +458,19 @@ onMounted(async () => {
   const bookedReg = String(route.query.registrationId ?? '')
   const bookedEnc = String(route.query.encounterId ?? '')
   if (route.query.booked === '1' && /^[1-9][0-9]*$/.test(bookedReg) && /^[1-9][0-9]*$/.test(bookedEnc)) {
-    // 会话绑定（组长审查意见：避免同一患者不同导诊会话之间错误关联挂号回执）：
-    // 正常回跳必带挂号发起时的 sessionId（聊天页跳挂号页时固定携带）。
-    // 先记录核验前的患者与会话快照；异步核验返回后复核两者未变化才继续，
-    // 且仅当 URL 会话与当前会话一致时才写缓存并插入卡片——一致性校验前置，
-    // 指向其他会话、缺失或非法 sessionId 的回跳一律不插入、不落缓存
-    const originSession = String(route.query.sessionId ?? '').trim()
-    const originValid = /^[a-zA-Z0-9_-]{1,64}$/.test(originSession)
+    // 会话绑定以服务端真实关联为准（组长验收要求）：挂号详情返回的 sessionId
+    // 来自数据库挂号记录，URL 参数一律不作为关联依据——因此不再读取
+    // URL 中的 sessionId，仅当挂号记录的服务端会话与当前恢复的会话一致时
+    // 才写缓存并插入卡片；直接挂号无 sessionId、记录归属他人或已切换会话
+    // 等情况一律不插入、不落缓存
     const requesterId = currentPatientId()
     const sessionAtRequest = sessionId.value
-    const verifiedReceipt = await buildVerifiedReceipt(bookedReg, currentPatientId(), bookedEnc)
+    const verifiedReceipt = await buildVerifiedReceipt(bookedReg, currentPatientId(), {
+      expectedEncounterId: bookedEnc,
+      expectedSessionId: sessionId.value,
+    })
     const identityChanged = currentPatientId() !== requesterId || sessionId.value !== sessionAtRequest
-    if (!identityChanged && verifiedReceipt && originValid && originSession === sessionId.value) {
+    if (!identityChanged && verifiedReceipt) {
       try {
         localStorage.setItem(
           receiptCacheKey(sessionId.value),
@@ -477,10 +481,9 @@ onMounted(async () => {
         pushBubble({ sender: 'ASSISTANT', content: verifiedReceipt.text })
       }
     } else if (!identityChanged && !verifiedReceipt) {
-      errorMsg.value = '未能核实挂号记录，请前往「我的就诊」确认挂号状态。'
+      errorMsg.value = '未能核实挂号记录或其与当前会话的关联，请前往「我的就诊」确认挂号状态。'
     }
-    // 其余情况（核验期间身份/会话变化、verifiedReceipt 存在但会话不一致）：
-    // 不插入、不落缓存，静默清参数
+    // 其余情况（核验期间身份/会话变化）：不插入、不落缓存，静默清参数
     await nextTick()
     void router.replace({ path: '/triage/chat' })
   }

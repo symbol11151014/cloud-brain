@@ -475,10 +475,9 @@ function finishBooking() {
 }
 
 function onDetailClosed() {
-  // 挂号回执关闭后回 AI 导诊聊天页，仅带挂号编号/就诊编号/发起会话编号：
-  // 回执文本与展示信息（科室/医生/日期）由聊天页调后端接口核验后重建，
-  // 本页不再写 localStorage 回执、也不通过 URL 传递展示文本（组长审查意见）；
-  // 不再停留在选科室步骤，避免患者误以为要再挂一次
+  // 挂号回执关闭后回 AI 导诊聊天页，仅带挂号编号/就诊编号：
+  // 会话关联以服务端挂号记录的 sessionId 为准（组长验收要求），
+  // URL 不再传递 sessionId/展示文本，聊天页核验后自行绑定
   if (detailMode.value !== 'receipt') return
   const booked = result.value
   if (!booked?.registrationId || !booked?.encounterId) {
@@ -491,7 +490,6 @@ function onDetailClosed() {
       booked: '1',
       registrationId: String(booked.registrationId),
       encounterId: String(booked.encounterId),
-      ...(route.query.sessionId ? { sessionId: String(route.query.sessionId) } : {}),
     },
   })
 }
