@@ -25,7 +25,8 @@
 .section-heading span { color: var(--med-muted); font-size: .8rem; }
 .step-icon { width: 2.35rem; height: 2.35rem; display: grid; place-items: center; border-radius: 12px; color: var(--med-primary); background: var(--med-soft); font-size: .78rem; font-weight: 800; }
 .loading-area { min-height: 190px; }
-.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: .9rem; }
+/* auto-fit：仅推荐一个科室时卡片拉伸占满整行，不留右侧空轨道 */
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .9rem; }
 .pick-card { border: 1px solid var(--med-line); border-radius: var(--med-card-radius); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease; }
 .pick-card:hover { transform: translateY(-2px); box-shadow: 0 10px 26px #193f4d10; }
 .department-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
@@ -33,7 +34,9 @@
 .arrow-icon { color: #91aaa8; }
 .card-title { font-size: 1.05rem; }
 .description { min-height: 2.6rem; margin: .5rem 0; color: var(--med-muted); font-size: .84rem; line-height: 1.6; }
-.reason-line { margin-top: .7rem; }
+/* 推荐理由长文本自动换行：el-tag 默认 nowrap 且固定高度，长理由会撑出横向滚动条 */
+.reason-line { margin-top: .7rem; display: flex; flex-wrap: wrap; gap: .35rem; }
+.reason-line .el-tag { white-space: normal; height: auto; min-height: 24px; padding-top: 3px; padding-bottom: 3px; }
 .filter-row { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin: .7rem 0; }
 .date-switch { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .doctor-list { display: grid; grid-template-columns: 1fr; gap: 1rem; }

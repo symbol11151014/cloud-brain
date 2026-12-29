@@ -72,8 +72,9 @@
 .symptom-tags { display: flex; flex-wrap: wrap; gap: .4rem; }
 .advice-note { margin: 1rem 0; padding: .9rem 1rem; border-radius: 12px; background: var(--med-soft); }
 .advice-note b { color: var(--med-primary-dark); }
-.advice-note p { margin: .4rem 0; line-height: 1.6; }
-.advice-note small { color: var(--med-muted); line-height: 1.5; }
+.advice-note p { margin: .4rem 0 .6rem; line-height: 1.6; }
+.advice-note ul { margin: 0; padding-left: 1.2rem; display: grid; gap: .3rem; }
+.advice-note li { line-height: 1.6; color: var(--med-muted); font-size: 13px; }
 .disclaimer { text-align: center; margin: 0; }
 .help-link { margin-left: .25rem; color: var(--med-primary); }
 @media (max-width: 640px) {

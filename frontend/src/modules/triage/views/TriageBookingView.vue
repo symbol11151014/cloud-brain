@@ -479,16 +479,9 @@ function finishBooking() {
 }
 
 function onDetailClosed() {
-  if (detailMode.value === 'receipt') reset()
-}
-
-function reset() {
-  step.value = 0
-  result.value = null
-  chosen.value = null
-  bookingError.value = ''
-  bookingKey = ''
-  void loadDepartments()
+  // 挂号回执关闭后回 AI 导诊聊天页（聊天里有回执卡片和「查看挂号详情」入口），
+  // 不再停留在选科室步骤，避免患者误以为要再挂一次
+  if (detailMode.value === 'receipt') backToChat()
 }
 
 function backToChat() {

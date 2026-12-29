@@ -186,10 +186,16 @@
       <div class="advice-note">
         <b>就诊建议</b>
         <p>{{ adviceText }}</p>
-        <small>建议就诊前整理近期用药、既往病史及过敏情况；如症状突然加重，请及时线下就医。</small>
+        <ul>
+          <li>就诊前整理近期用药、既往病史及过敏情况，携带有效证件按预约时间到院报到。</li>
+          <li>如症状持续加重、出现新的不适或未按预期缓解，请及时就诊并遵医嘱复诊。</li>
+          <li>科室建议仅作就诊分流参考，具体诊疗方案以医生当面评估为准。</li>
+        </ul>
       </div>
       <el-button type="primary" :disabled="hasDanger" @click="goBooking">
-        {{ hasDanger ? '请优先急诊就医' : '查看推荐并挂号' }}
+        {{ hasDanger
+          ? '请优先急诊就医'
+          : (bookedInSession ? '已挂号 · 查看就诊详情' : '查看推荐并挂号') }}
       </el-button>
     </el-card>
 
@@ -203,6 +209,7 @@ import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
 import { apiMessage, isNetworkError } from '../utils/apiError'
+import { parseAssistantReply } from '../utils/replyParser'
 import AssistantActions from '../components/AssistantActions.vue'
 // 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
 import { useAuthStore } from '../../base/stores/auth'
@@ -256,12 +263,34 @@ const hasDanger = computed(() => {
     || summary.value.symptoms.some((symptom) => DANGER_PATTERN.test(symptom))
 })
 
+// 本次会话是否已挂号成功（解析聊天气泡中的挂号回执），用于避免报告页误导患者重复预约
+const bookedInSession = computed(() =>
+  bubbles.value.some((bubble) => parseAssistantReply(bubble.content).kind === 'booking-success'),
+)
+
+// 最近一次挂号成功对应的就诊编号：报告页「已挂号」状态下跳就诊详情用
+const latestEncounterId = computed(() => {
+  for (let i = bubbles.value.length - 1; i >= 0; i--) {
+    const parsed = parseAssistantReply(bubbles.value[i].content)
+    if (parsed.kind === 'booking-success' && parsed.encounterId) return parsed.encounterId
+  }
+  return ''
+})
+
 const adviceText = computed(() => {
   if (hasDanger.value) return '已发现需要优先处理的危险信号，请立即前往急诊或联系急救服务。'
-  if (summary.value?.recommendedDepartmentId) {
-    return '建议结合症状摘要选择推荐科室；科室建议用于分流参考，最终诊疗安排以线下医生评估为准。'
+  // 信息完整性以症状摘要本身为准：有主诉或症状即视为足以分诊，
+  // 不仅凭 recommendedDepartmentId 判断（该字段为空只说明本次摘要未给出推荐科室，
+  // 挂号页仍可按症状匹配推荐科室；后端推荐结果同步处理中）
+  const symptoms = summary.value?.symptoms ?? []
+  const hasSymptoms = symptoms.length > 0 || !!summary.value?.chiefComplaint
+  if (!hasSymptoms) {
+    return '目前信息尚不完整，建议补充症状部位、持续时间及伴随表现后再查看科室建议。'
   }
-  return '目前信息尚不完整，建议补充症状部位、持续时间及伴随表现后再查看科室建议。'
+  if (summary.value?.recommendedDepartmentId) {
+    return '已根据症状给出推荐科室，可在挂号页查看并完成挂号；科室建议仅作分流参考，最终诊疗安排以线下医生评估为准。'
+  }
+  return '症状信息已足够初步分诊；可前往挂号页查看系统推荐科室并完成挂号。'
 })
 
 function symptomColor(symptom: string): 'success' | 'info' | 'warning' {
@@ -482,6 +511,11 @@ function httpStatus(error: unknown): number | undefined {
 
 function goBooking() {
   if (!sessionId.value || hasDanger.value) return
+  // 本次会话已挂号成功：不再引导重复预约，改为跳转就诊详情
+  if (bookedInSession.value && latestEncounterId.value) {
+    void router.push(`/patient/visits/${latestEncounterId.value}`)
+    return
+  }
   void router.push({ path: '/triage/booking', query: { sessionId: sessionId.value } })
 }
 
