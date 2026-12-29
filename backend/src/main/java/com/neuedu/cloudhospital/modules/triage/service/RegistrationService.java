@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -50,7 +51,9 @@ public class RegistrationService {
         this.interviews = interviews;
     }
 
-    @Transactional
+    // READ COMMITTED avoids cross-schedule supremum/gap locks in nextQueueNumber.
+    // Same-schedule queue assignment remains serialized by the base_schedule row lock.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RegistrationDTO create(String scheduleIdValue, String sessionIdValue,
             boolean confirmed, String requestKey) {
         CurrentUserDTO user = currentPatient();
