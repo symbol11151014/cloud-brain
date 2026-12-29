@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -50,7 +51,9 @@ public class RegistrationService {
         this.interviews = interviews;
     }
 
-    @Transactional
+    // READ COMMITTED avoids cross-schedule supremum/gap locks in nextQueueNumber.
+    // Same-schedule queue assignment remains serialized by the base_schedule row lock.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RegistrationDTO create(String scheduleIdValue, String sessionIdValue,
             boolean confirmed, String requestKey) {
         CurrentUserDTO user = currentPatient();
@@ -102,8 +105,8 @@ public class RegistrationService {
             long encounterId = store.insertEncounter(
                     registrationId, patientId, schedule.doctorId(), schedule.departmentId());
             store.completeIdempotency(patientId, requestKey, registrationId);
-            return new RegistrationDTO(registrationId, patientId, scheduleId, encounterId,
-                    com.neuedu.cloudhospital.shared.enums.RegistrationStatus.BOOKED);
+            return store.registration(registrationId)
+                    .orElseThrow(() -> new IllegalStateException("挂号写入后记录不完整"));
         } catch (DuplicateKeyException ex) {
             throw new Failure(409, 10009, "该挂号已由其他请求创建");
         }

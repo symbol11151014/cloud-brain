@@ -50,7 +50,7 @@ class BookingDialogTest {
         verifyNoInteractions(service);
         when(assistant.stillAvailable(choice)).thenReturn(true);
         when(service.create("401", null, true, "triage-confirm-2"))
-                .thenReturn(new RegistrationDTO(10L, 11L, 401L, 12L, null));
+                .thenReturn(new RegistrationDTO(10L, 11L, 401L, 12L, null, null));
         assertThat(send(2, "确认挂号", false)).contains("挂号编号：10", "就诊编号：12");
         assertThat(send(3, "确认挂号", false)).contains("重新查号");
         verify(service).create("401", null, true, "triage-confirm-2");

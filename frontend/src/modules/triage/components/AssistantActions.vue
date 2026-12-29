@@ -45,13 +45,21 @@
         <span class="receipt-id">就诊编号 <b>{{ parsed.encounterId }}</b></span>
       </div>
       <div class="receipt-note">号源已扣减，请按时就诊；就诊时出示就诊编号即可。</div>
+      <div v-if="parsed.encounterId" class="receipt-actions">
+        <el-button size="small" type="primary" plain @click="goVisitDetail">查看挂号详情</el-button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { parseAssistantReply } from '../utils/replyParser'
+import { USE_MOCK_BOOKING } from '../api/triage'
+
+const router = useRouter()
 
 // interactive：仅最新一条助手消息可点击快捷按钮，历史消息只读展示
 const props = defineProps<{
@@ -62,6 +70,18 @@ const props = defineProps<{
 const emit = defineEmits<{ send: [text: string] }>()
 
 const parsed = computed(() => parseAssistantReply(props.content))
+
+// 挂号成功卡片：凭返回的 encounterId 跳转就诊详情（患者端「我的就诊」详情页）；
+// 演示模式的挂号不写入真实就诊系统（前端模拟编号），真实详情页必然查不到，
+// 此时提示以回执为准，真实模式不受影响照常跳转
+function goVisitDetail() {
+  if (!parsed.value.encounterId) return
+  if (USE_MOCK_BOOKING) {
+    ElMessage.info('演示模式：挂号记录未写入真实就诊系统，详情以挂号成功回执为准。')
+    return
+  }
+  void router.push(`/patient/visits/${parsed.value.encounterId}`)
+}
 </script>
 
 <style scoped>
@@ -159,5 +179,11 @@ const parsed = computed(() => parseAssistantReply(props.content))
   margin-top: 6px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+.receipt-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

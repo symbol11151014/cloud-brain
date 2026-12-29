@@ -181,10 +181,16 @@
       <div class="advice-note">
         <b>就诊建议</b>
         <p>{{ adviceText }}</p>
-        <small>建议就诊前整理近期用药、既往病史及过敏情况；如症状突然加重，请及时线下就医。</small>
+        <ul>
+          <li>就诊前整理近期用药、既往病史及过敏情况，携带有效证件按预约时间到院报到。</li>
+          <li>如症状持续加重、出现新的不适或未按预期缓解，请及时就诊并遵医嘱复诊。</li>
+          <li>科室建议仅作就诊分流参考，具体诊疗方案以医生当面评估为准。</li>
+        </ul>
       </div>
       <el-button type="primary" :disabled="hasDanger" @click="goBooking">
-        {{ hasDanger ? '请优先急诊就医' : '查看推荐并挂号' }}
+        {{ hasDanger
+          ? '请优先急诊就医'
+          : (bookedInSession ? '已挂号 · 查看就诊详情' : '查看推荐并挂号') }}
       </el-button>
     </el-card>
 
@@ -194,10 +200,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { createSession, getSummary, listMessages, sendMessage, USE_MOCK_BOOKING } from '../api/triage'
+import { buildVerifiedReceipt } from '../utils/registrationReceipt'
 import { apiMessage, isNetworkError } from '../utils/apiError'
+import { parseAssistantReply } from '../utils/replyParser'
 import AssistantActions from '../components/AssistantActions.vue'
 // 全局唯一登录态（PR #8 base 模块），导诊页面只读患者身份，不自带登录实现
 import { useAuthStore } from '../../base/stores/auth'
@@ -231,9 +239,31 @@ function clearSessionCache() {
   const cacheKey = sessionKey()
   if (cacheKey) localStorage.removeItem(cacheKey)
 }
+
+// 导诊摘要/挂号回执缓存按「患者 + 会话」双重隔离：key 含 patientId，
+// 切换账号或登出后读不到其他患者的缓存，避免旧数据串用（组长 PR #34 审查意见 4）
+function summaryCacheKey(sessionId: string): string {
+  return `triage-summary-${currentPatientId()}-${sessionId}`
+}
+function receiptCacheKey(sessionId: string): string {
+  return `triage-receipt-${currentPatientId()}-${sessionId}`
+}
+/** 清理当前患者的全部摘要/回执缓存；登出或切换账号前调用（须在登录态清除前，否则取不到 patientId） */
+function clearPatientArtifacts() {
+  const patientId = currentPatientId()
+  if (!patientId) return
+  const prefixes = [`triage-summary-${patientId}-`, `triage-receipt-${patientId}-`]
+  const doomed: string[] = []
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i)
+    if (k && prefixes.some((p) => k.startsWith(p))) doomed.push(k)
+  }
+  doomed.forEach((k) => localStorage.removeItem(k))
+}
 const DANGER_PATTERN = /危险信号|胸痛伴呼吸困难|剧烈头痛伴呕吐|发热伴惊厥|大出血|疑似中毒|自伤风险/
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const sessionId = ref('')
 const draft = ref('')
@@ -252,8 +282,26 @@ const hasDanger = computed(() => {
     || summary.value.symptoms.some((symptom) => DANGER_PATTERN.test(symptom))
 })
 
+// 本次会话是否已挂号成功（解析聊天气泡中的挂号回执），用于避免报告页误导患者重复预约；
+// 仅解析助手消息：患者自己输入的文字不参与回执识别，防止把患者输入误判为挂号成功（组长 PR #34 审查意见 3）
+const bookedInSession = computed(() =>
+  bubbles.value.some((bubble) =>
+    bubble.sender === 'ASSISTANT' && parseAssistantReply(bubble.content).kind === 'booking-success'),
+)
+
+// 最近一次挂号成功对应的就诊编号：报告页「已挂号」状态下跳就诊详情用（同样仅认助手消息）
+const latestEncounterId = computed(() => {
+  for (let i = bubbles.value.length - 1; i >= 0; i--) {
+    if (bubbles.value[i].sender !== 'ASSISTANT') continue
+    const parsed = parseAssistantReply(bubbles.value[i].content)
+    if (parsed.kind === 'booking-success' && parsed.encounterId) return parsed.encounterId
+  }
+  return ''
+})
+
 const adviceText = computed(() => {
   if (hasDanger.value) return '已发现需要优先处理的危险信号，请立即前往急诊或联系急救服务。'
+  // 沿用 #35 的摘要提示修复：不再提示「信息不完整」，仅按摘要是否关联推荐科室区分文案
   if (summary.value?.recommendedDepartmentId) {
     return '建议结合症状摘要选择推荐科室；科室建议用于分流参考，最终诊疗安排以线下医生评估为准。'
   }
@@ -322,8 +370,10 @@ async function logout() {
   } catch {
     return // 用户取消
   }
-  // 先按当前患者取会话缓存 key，再清登录态（登出后 patientId 已空，取不到正确 key）
+  // 先按当前患者取会话缓存 key 并清理该患者的摘要/回执缓存，再清登录态
+  //（登出后 patientId 已空，取不到正确的 key）
   const sessionCacheKey = sessionKey()
+  clearPatientArtifacts()
   auth.logout()
   bubbles.value = []
   summary.value = null
@@ -340,27 +390,102 @@ onMounted(async () => {
 
   const requesterId = currentPatientId()
   const saved = localStorage.getItem(cacheKey)
-  if (!saved) return
+  // 无历史会话缓存时不提前返回：下方摘要/回执恢复与挂号回跳核验仍需执行（组长 PR #34 审查意见 5）
+  if (saved) {
+    loadingHistory.value = true
+    try {
+      sessionId.value = saved
+      const page = await listMessages(saved)
+      // 恢复历史期间退出登录/切换账号：丢弃旧响应，不渲染也不清缓存，避免影响新账号
+      if (currentPatientId() !== requesterId) return
+      for (const message of page.records) {
+        pushBubble({ sender: message.sender, content: message.content })
+      }
+      if (page.records.length === 0) {
+        pushBubble({ sender: 'ASSISTANT', content: '已恢复上次会话。请继续补充症状，我会根据您的回答调整追问。' })
+      }
+    } catch {
+      if (currentPatientId() !== requesterId) return
+      clearSessionCache()
+      sessionId.value = ''
+      errorMsg.value = '无法恢复上次会话，请新建会话后继续。'
+    } finally {
+      loadingHistory.value = false
+    }
+  }
 
-  loadingHistory.value = true
+  // 摘要按会话本地持久化：刷新/返回后恢复报告卡（历史消息接口不提供摘要）；
+  // 服务端数据为准——本地缓存仅在刚由服务端返回时写入
   try {
-    sessionId.value = saved
-    const page = await listMessages(saved)
-    // 恢复历史期间退出登录/切换账号：丢弃旧响应，不渲染也不清缓存，避免影响新账号
-    if (currentPatientId() !== requesterId) return
-    for (const message of page.records) {
-      pushBubble({ sender: message.sender, content: message.content })
+    const savedSummary = localStorage.getItem(summaryCacheKey(sessionId.value))
+    if (savedSummary) summary.value = JSON.parse(savedSummary) as TriageSummaryDTO
+  } catch { /* 解析失败或不可用时跳过，报告卡保持隐藏 */ }
+
+  // 挂号成功卡片恢复（按「患者+会话」持久化在 localStorage）：
+  // 本地只存挂号编号，恢复时必须重新调后端核验挂号记录归属并以后端数据
+  // 重建回执文本，localStorage 中的文本不作为挂号成功依据（组长审查意见）；
+  // 服务端已有相同回执时跳过，防止重复插入
+  try {
+    const savedReceipt = localStorage.getItem(receiptCacheKey(sessionId.value))
+    if (savedReceipt) {
+      const parsed = JSON.parse(savedReceipt) as { registrationId?: string; detail?: string }
+      const regId = String(parsed.registrationId ?? '')
+      if (/^[1-9][0-9]*$/.test(regId)) {
+        // 核验必须通过才展示；会话关联以服务端返回的 sessionId 为准——
+        // 缓存里的挂号编号若与当前会话没有服务端真实关联，一律不展示
+        const receiptSessionAtRequest = sessionId.value
+        const receipt = await buildVerifiedReceipt(regId, currentPatientId(), {
+          expectedSessionId: receiptSessionAtRequest,
+          fallbackDetail: String(parsed.detail ?? ''),
+        })
+        // 异步核验期间退出登录/切换账号/切换会话则放弃插入，避免跨账号或把旧回执插入新会话
+        if (
+          receipt &&
+          currentPatientId() === requesterId &&
+          sessionId.value === receiptSessionAtRequest &&
+          !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === receipt.text)
+        ) {
+          pushBubble({ sender: 'ASSISTANT', content: receipt.text })
+        }
+      }
     }
-    if (page.records.length === 0) {
-      pushBubble({ sender: 'ASSISTANT', content: '已恢复上次会话。请继续补充症状，我会根据您的回答调整追问。' })
+  } catch { /* 解析失败或接口不可用时跳过恢复，不展示不可信的挂号成功卡片 */ }
+
+  // 挂号页挂号成功后带编号回跳：回执不能仅凭 URL 参数生成——
+  // 科室/医生/日期等展示信息全部调后端接口核验后重建（组长审查意见：
+  // 展示数据以后端为准，URL 的 label 等参数不参与回执内容）；
+  // 核实通过才插入挂号成功卡片并持久化；随后清掉 query 防止刷新重复核验
+  const bookedReg = String(route.query.registrationId ?? '')
+  const bookedEnc = String(route.query.encounterId ?? '')
+  if (route.query.booked === '1' && /^[1-9][0-9]*$/.test(bookedReg) && /^[1-9][0-9]*$/.test(bookedEnc)) {
+    // 会话绑定以服务端真实关联为准（组长验收要求）：挂号详情返回的 sessionId
+    // 来自数据库挂号记录，URL 参数一律不作为关联依据——因此不再读取
+    // URL 中的 sessionId，仅当挂号记录的服务端会话与当前恢复的会话一致时
+    // 才写缓存并插入卡片；直接挂号无 sessionId、记录归属他人或已切换会话
+    // 等情况一律不插入、不落缓存
+    const requesterId = currentPatientId()
+    const sessionAtRequest = sessionId.value
+    const verifiedReceipt = await buildVerifiedReceipt(bookedReg, currentPatientId(), {
+      expectedEncounterId: bookedEnc,
+      expectedSessionId: sessionId.value,
+    })
+    const identityChanged = currentPatientId() !== requesterId || sessionId.value !== sessionAtRequest
+    if (!identityChanged && verifiedReceipt) {
+      try {
+        localStorage.setItem(
+          receiptCacheKey(sessionId.value),
+          JSON.stringify({ registrationId: bookedReg, detail: verifiedReceipt.detail }),
+        )
+      } catch { /* 忽略 */ }
+      if (!bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === verifiedReceipt.text)) {
+        pushBubble({ sender: 'ASSISTANT', content: verifiedReceipt.text })
+      }
+    } else if (!identityChanged && !verifiedReceipt) {
+      errorMsg.value = '未能核实挂号记录或其与当前会话的关联，请前往「我的就诊」确认挂号状态。'
     }
-  } catch {
-    if (currentPatientId() !== requesterId) return
-    clearSessionCache()
-    sessionId.value = ''
-    errorMsg.value = '无法恢复上次会话，请新建会话后继续。'
-  } finally {
-    loadingHistory.value = false
+    // 其余情况（核验期间身份/会话变化）：不插入、不落缓存，静默清参数
+    await nextTick()
+    void router.replace({ path: '/triage/chat' })
   }
 })
 
@@ -450,6 +575,10 @@ async function makeReport() {
     const result = await getSummary(requestSessionId)
     if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
     summary.value = result
+    // 摘要按「患者+会话」本地持久化：刷新/返回后报告卡仍在，问题⑤的「已挂号」按钮状态才能完整生效
+    try {
+      localStorage.setItem(summaryCacheKey(requestSessionId), JSON.stringify(result))
+    } catch { /* localStorage 不可用时跳过 */ }
   } catch (error) {
     // 患者或会话已变化：旧请求的任何结果（含错误提示）都不得影响当前会话
     if (currentPatientId() !== requesterId || sessionId.value !== requestSessionId) return
@@ -477,6 +606,17 @@ function httpStatus(error: unknown): number | undefined {
 
 function goBooking() {
   if (!sessionId.value || hasDanger.value) return
+  // 本次会话已挂号成功：不再引导重复预约，改为跳转就诊详情
+  if (bookedInSession.value && latestEncounterId.value) {
+    // 演示模式的挂号不写入真实就诊系统（前端模拟编号），真实详情页必然查不到；
+    // 此时以挂号成功回执为准并提示，真实模式不受影响照常跳转
+    if (USE_MOCK_BOOKING) {
+      ElMessage.info('演示模式：挂号记录未写入真实就诊系统，详情以挂号成功回执为准。')
+      return
+    }
+    void router.push(`/patient/visits/${latestEncounterId.value}`)
+    return
+  }
   void router.push({ path: '/triage/booking', query: { sessionId: sessionId.value } })
 }
 

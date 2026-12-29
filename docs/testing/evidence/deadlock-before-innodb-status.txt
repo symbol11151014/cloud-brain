@@ -1,0 +1,47 @@
+LATEST DETECTED DEADLOCK
+------------------------
+2026-12-29 10:49:36 139835159320128
+*** (1) TRANSACTION:
+TRANSACTION 1950, ACTIVE 0 sec inserting
+mysql tables in use 1, locked 1
+LOCK WAIT 8 lock struct(s), heap size 1128, 5 row lock(s), undo log entries 3
+MySQL thread id 25, OS thread handle 139835280016960, query id 256 172.17.0.1 root update
+INSERT INTO triage_registration(
+    session_id, patient_id, schedule_id, patient_name, medical_record_no,
+    queue_number, status, created_at, updated_at)
+VALUES (null, 101, 410, '演示患者', 'MR0001', 1, 'BOOKED', '2026-12-29 18:49:36.424311', '2026-12-29 18:49:36.424311')
+
+*** (1) HOLDS THE LOCK(S):
+RECORD LOCKS space id 12 page no 6 n bits 72 index uk_triage_registration_schedule_queue of table `cloud_hospital`.`triage_registration` trx id 1950 lock_mode X
+Record lock, heap no 1 PHYSICAL RECORD: n_fields 1; compact format; info bits 0
+ 0: len 8; hex 73757072656d756d; asc supremum;;
+
+
+*** (1) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 12 page no 6 n bits 72 index uk_triage_registration_schedule_queue of table `cloud_hospital`.`triage_registration` trx id 1950 lock_mode X insert intention waiting
+Record lock, heap no 1 PHYSICAL RECORD: n_fields 1; compact format; info bits 0
+ 0: len 8; hex 73757072656d756d; asc supremum;;
+
+
+*** (2) TRANSACTION:
+TRANSACTION 1951, ACTIVE 0 sec inserting
+mysql tables in use 1, locked 1
+LOCK WAIT 8 lock struct(s), heap size 1128, 5 row lock(s), undo log entries 3
+MySQL thread id 24, OS thread handle 139835281073728, query id 255 172.17.0.1 root update
+INSERT INTO triage_registration(
+    session_id, patient_id, schedule_id, patient_name, medical_record_no,
+    queue_number, status, created_at, updated_at)
+VALUES (null, 102, 414, '样例患者', 'MR0002', 1, 'BOOKED', '2026-12-29 18:49:36.424311', '2026-12-29 18:49:36.424311')
+
+*** (2) HOLDS THE LOCK(S):
+RECORD LOCKS space id 12 page no 6 n bits 72 index uk_triage_registration_schedule_queue of table `cloud_hospital`.`triage_registration` trx id 1951 lock_mode X
+Record lock, heap no 1 PHYSICAL RECORD: n_fields 1; compact format; info bits 0
+ 0: len 8; hex 73757072656d756d; asc supremum;;
+
+
+*** (2) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 12 page no 6 n bits 72 index uk_triage_registration_schedule_queue of table `cloud_hospital`.`triage_registration` trx id 1951 lock_mode X insert intention waiting
+Record lock, heap no 1 PHYSICAL RECORD: n_fields 1; compact format; info bits 0
+ 0: len 8; hex 73757072656d756d; asc supremum;;
+
+*** WE ROLL BACK TRANSACTION (2)

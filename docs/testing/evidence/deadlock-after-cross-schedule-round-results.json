@@ -1,0 +1,98 @@
+[
+  [
+    {
+      "patient": 101,
+      "scheduleId": 410,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "8923a1b9-5faa-40b2-b4dd-7fcd5a62c7c8",
+      "data": {
+        "registrationId": "1",
+        "patientId": "101",
+        "scheduleId": "410",
+        "encounterId": "1",
+        "status": "BOOKED"
+      }
+    },
+    {
+      "patient": 102,
+      "scheduleId": 414,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "f99eec8c-cbc0-4b02-a3cc-5d38143ed71e",
+      "data": {
+        "registrationId": "2",
+        "patientId": "102",
+        "scheduleId": "414",
+        "encounterId": "2",
+        "status": "BOOKED"
+      }
+    }
+  ],
+  [
+    {
+      "patient": 101,
+      "scheduleId": 410,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "b96fe3a1-3fb5-4a72-a632-4fb485ae9568",
+      "data": {
+        "registrationId": "1",
+        "patientId": "101",
+        "scheduleId": "410",
+        "encounterId": "1",
+        "status": "BOOKED"
+      }
+    },
+    {
+      "patient": 102,
+      "scheduleId": 414,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "04e24a58-636d-41e7-a41c-6eeb58410d1a",
+      "data": {
+        "registrationId": "2",
+        "patientId": "102",
+        "scheduleId": "414",
+        "encounterId": "2",
+        "status": "BOOKED"
+      }
+    }
+  ],
+  [
+    {
+      "patient": 101,
+      "scheduleId": 410,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "574b496f-72bf-4e5d-a333-a2ddbf670fb4",
+      "data": {
+        "registrationId": "2",
+        "patientId": "101",
+        "scheduleId": "410",
+        "encounterId": "2",
+        "status": "BOOKED"
+      }
+    },
+    {
+      "patient": 102,
+      "scheduleId": 414,
+      "http": 200,
+      "code": 0,
+      "message": "操作成功",
+      "traceId": "e764aace-26e6-4b3a-9bde-71a44967e76c",
+      "data": {
+        "registrationId": "1",
+        "patientId": "102",
+        "scheduleId": "414",
+        "encounterId": "1",
+        "status": "BOOKED"
+      }
+    }
+  ]
+]
