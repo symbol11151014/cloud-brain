@@ -105,8 +105,8 @@ public class RegistrationService {
             long encounterId = store.insertEncounter(
                     registrationId, patientId, schedule.doctorId(), schedule.departmentId());
             store.completeIdempotency(patientId, requestKey, registrationId);
-            return new RegistrationDTO(registrationId, patientId, scheduleId, encounterId,
-                    com.neuedu.cloudhospital.shared.enums.RegistrationStatus.BOOKED);
+            return store.registration(registrationId)
+                    .orElseThrow(() -> new IllegalStateException("挂号写入后记录不完整"));
         } catch (DuplicateKeyException ex) {
             throw new Failure(409, 10009, "该挂号已由其他请求创建");
         }

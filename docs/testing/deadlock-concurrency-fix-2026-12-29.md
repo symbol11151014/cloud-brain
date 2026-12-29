@@ -51,10 +51,11 @@ InnoDB 状态显示：
 
 修复后执行 `mvn -q test`：
 
-- Tests run：195
+- Tests run：195（含跳过项）
+- 通过：159
+- Skipped：36
 - Failures：0
 - Errors：0
-- Skipped：36
 - Maven 退出码：0
 
 跳过项仍为此前已分类的 `RX_IT`、`T43_*` 和 `triage.benchmark` 环境开关，不计为真实联合流程通过。

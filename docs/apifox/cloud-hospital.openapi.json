@@ -2367,6 +2367,7 @@
                     "patientId": "101",
                     "scheduleId": "401",
                     "encounterId": "601",
+                    "sessionId": "701",
                     "status": "BOOKED"
                   },
                   "traceId": "test-trace-001"
@@ -2486,6 +2487,7 @@
                     "patientId": "101",
                     "scheduleId": "401",
                     "encounterId": "601",
+                    "sessionId": "701",
                     "status": "BOOKED"
                   },
                   "traceId": "test-trace-001"
@@ -5913,6 +5915,13 @@
             "type": "string",
             "minLength": 1,
             "example": "601",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "sessionId": {
+            "description": "导诊会话编号，以挂号记录的数据库值为准；直接挂号时为空并省略此字段",
+            "type": "string",
+            "minLength": 1,
+            "example": "701",
             "pattern": "^[1-9][0-9]{0,18}$"
           },
           "status": {
