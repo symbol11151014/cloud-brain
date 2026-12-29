@@ -202,7 +202,8 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { createSession, getRegistrationDetail, getSummary, listMessages, sendMessage } from '../api/triage'
+import { createSession, getSummary, listMessages, sendMessage } from '../api/triage'
+import { buildVerifiedReceipt } from '../utils/registrationReceipt'
 import { apiMessage, isNetworkError } from '../utils/apiError'
 import { parseAssistantReply } from '../utils/replyParser'
 import AssistantActions from '../components/AssistantActions.vue'
@@ -421,34 +422,45 @@ onMounted(async () => {
   } catch { /* 解析失败或不可用时跳过，报告卡保持隐藏 */ }
 
   // 挂号成功卡片恢复（按「患者+会话」持久化在 localStorage）：
-  // 历史消息接口不存挂号回执，刷新/返回后凭本地回执补插卡片；
+  // 本地只存挂号编号，恢复时必须重新调后端核验挂号记录归属并以后端数据
+  // 重建回执文本，localStorage 中的文本不作为挂号成功依据（组长审查意见）；
   // 服务端已有相同回执时跳过，防止重复插入
   try {
-    const receipt = localStorage.getItem(receiptCacheKey(sessionId.value))
-    if (receipt && !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === receipt)) {
-      pushBubble({ sender: 'ASSISTANT', content: receipt })
+    const savedReceipt = localStorage.getItem(receiptCacheKey(sessionId.value))
+    if (savedReceipt) {
+      const parsed = JSON.parse(savedReceipt) as { registrationId?: string; detail?: string }
+      const regId = String(parsed.registrationId ?? '')
+      if (/^[1-9][0-9]*$/.test(regId)) {
+        // 核验必须通过才展示；detail 仅作展示兜底（演示模式页面刷新后 mock 排班数据
+        // 会重建，真实模式以后端重建结果为准），成功状态仍完全以后端核验为准
+        const receipt = await buildVerifiedReceipt(regId, currentPatientId(), undefined, String(parsed.detail ?? ''))
+        if (receipt && !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === receipt.text)) {
+          pushBubble({ sender: 'ASSISTANT', content: receipt.text })
+        }
+      }
     }
-  } catch { /* localStorage 不可用时跳过恢复 */ }
+  } catch { /* 解析失败或接口不可用时跳过恢复，不展示不可信的挂号成功卡片 */ }
 
   // 挂号页挂号成功后带编号回跳：回执不能仅凭 URL 参数生成——
-  // 必须调挂号详情接口核实记录存在且归属当前患者（组长 PR #34 审查意见 2），
+  // 科室/医生/日期等展示信息全部调后端接口核验后重建（组长审查意见：
+  // 展示数据以后端为准，URL 的 label 等参数不参与回执内容）；
   // 核实通过才插入挂号成功卡片并持久化；随后清掉 query 防止刷新重复核验
   const bookedReg = String(route.query.registrationId ?? '')
   const bookedEnc = String(route.query.encounterId ?? '')
   if (route.query.booked === '1' && /^[1-9][0-9]*$/.test(bookedReg) && /^[1-9][0-9]*$/.test(bookedEnc)) {
-    const label = String(route.query.label ?? '').trim() || '本次挂号'
-    let verifiedReceipt = ''
-    try {
-      const record = await getRegistrationDetail(bookedReg)
-      const recordOwned = record.patientId === currentPatientId() && record.encounterId === bookedEnc
-      if (recordOwned) verifiedReceipt = `挂号成功：${label}。挂号编号：${bookedReg}，就诊编号：${bookedEnc}。`
-    } catch { /* 接口失败或记录不存在：不展示挂号成功卡片 */ }
+    // 会话绑定：回执只归属挂号发起时的导诊会话，防止串到其他会话
+    const originSession = String(route.query.sessionId ?? '').trim()
+    const targetSession = /^[a-zA-Z0-9_-]{1,64}$/.test(originSession) ? originSession : sessionId.value
+    const verifiedReceipt = await buildVerifiedReceipt(bookedReg, currentPatientId(), bookedEnc)
     if (verifiedReceipt) {
       try {
-        localStorage.setItem(receiptCacheKey(sessionId.value), verifiedReceipt)
+        localStorage.setItem(
+          receiptCacheKey(targetSession),
+          JSON.stringify({ registrationId: bookedReg, detail: verifiedReceipt.detail }),
+        )
       } catch { /* 忽略 */ }
-      if (!bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === verifiedReceipt)) {
-        pushBubble({ sender: 'ASSISTANT', content: verifiedReceipt })
+      if (targetSession === sessionId.value && !bubbles.value.some((b) => b.sender === 'ASSISTANT' && b.content === verifiedReceipt.text)) {
+        pushBubble({ sender: 'ASSISTANT', content: verifiedReceipt.text })
       }
     } else {
       errorMsg.value = '未能核实挂号记录，请前往「我的就诊」确认挂号状态。'
