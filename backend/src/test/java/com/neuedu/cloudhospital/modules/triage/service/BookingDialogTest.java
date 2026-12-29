@@ -13,6 +13,22 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectFactory;
 
 class BookingDialogTest {
+    @Test
+    void conversationalSelectionDoesNotBookAndDuplicateKeepsItsBusinessError() {
+        dialog.remember(1, new BookingDialog.Pending(List.of(choice), null, Instant.MAX));
+        assertThat(BookingDialog.command("帮我挂第一个")).isTrue();
+        assertThat(BookingDialog.command("不选第一个吧")).isFalse();
+        assertThat(send(1, "就选第一个吧。", true)).contains("尚未扣号");
+        verifyNoInteractions(service);
+        when(assistant.stillAvailable(choice)).thenReturn(true);
+        when(service.create("401", "7", true, "triage-confirm-2"))
+                .thenThrow(new RegistrationService.Failure(409, 10009, "您已预约该排班"));
+        var error = org.junit.jupiter.api.Assertions.assertThrows(InterviewService.Failure.class,
+                () -> send(2, "确认挂号", true));
+        assertThat(error.status).isEqualTo(409);
+        assertThat(error.code).isEqualTo(10009);
+        assertThat(error.getMessage()).isEqualTo("您已预约该排班");
+    }
     private final BookingDialog dialog = new BookingDialog();
     private final ScheduleAssistant assistant = mock(ScheduleAssistant.class);
     private final RegistrationService service = mock(RegistrationService.class);

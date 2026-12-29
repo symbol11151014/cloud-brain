@@ -257,7 +257,7 @@ const adviceText = computed(() => {
   if (summary.value?.recommendedDepartmentId) {
     return '建议结合症状摘要选择推荐科室；科室建议用于分流参考，最终诊疗安排以线下医生评估为准。'
   }
-  return '目前信息尚不完整，建议补充症状部位、持续时间及伴随表现后再查看科室建议。'
+  return '暂未关联推荐科室，可查看最新推荐或手动选择科室。'
 })
 
 function symptomColor(symptom: string): 'success' | 'info' | 'warning' {
@@ -380,13 +380,12 @@ async function sendText(text: string) {
     waitingReply.value = false
     const status = httpStatus(error)
     if (status === 409) {
-      // 409 两种场景：摘要已生成（问诊结束）与并发更新（刷新重试）；绝不回退展示 axios 英文报错。
       const detail = apiMessage(error)
       pushBubble({
         sender: 'ASSISTANT',
         content: detail.includes('已更新')
           ? '会话已在其他页面更新，请刷新页面后继续。'
-          : '本次问诊已经完成，信息已整理进导诊报告。如需新的问诊，请点击右上角「新建会话」。',
+          : detail || '操作冲突，请刷新记录后核对。',
       })
       errorMsg.value = ''
     } else {
