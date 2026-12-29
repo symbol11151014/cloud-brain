@@ -110,7 +110,7 @@ export function buildMockDoctors(departmentId: string, visitDate: string): Docto
     { doctor: chiefDoctor, scheduleId: '405', timeSlot: 'EVENING', reason: '夜间加急 · 白天没时间可约' },
     { doctor: associateDoctor, scheduleId: '406', timeSlot: 'MORNING', reason: '号源充足' },
     { doctor: associateDoctor, scheduleId: '407', timeSlot: 'MORNING', reason: '该场次已约满，可约同日下午' },
-    { doctor: associateDoctor, scheduleId: '409', timeSlot: 'AFTERNOON', reason: '当日有号' },
+    { doctor: associateDoctor, scheduleId: '409', timeSlot: 'AFTERNOON', reason: '可预约' },
     { doctor: associateDoctor, scheduleId: '410', timeSlot: 'EVENING', reason: '夜间加急 · 白天没时间可约' },
   ]
 
